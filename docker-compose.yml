@@ -1,9 +1,9 @@
 services:
   sentinel:
     build: .
-    image: resiliencesynch/sentinel:2.0.0
+    image: resiliencesynch/sentinel:2.0.3
     restart: unless-stopped
-    # Coolify fix (2.0.2): NO host ports at all.
+    # Coolify fix (2.0.2+): NO host ports at all.
     # coolify-proxy already binds 0.0.0.0:8080 on this host, so any
     # "8080:8080" or "${SENTINEL_HOST_PORT:-8080}:8080" will always fail with
     # "Bind for 0.0.0.0:8080 failed: port is already allocated".
