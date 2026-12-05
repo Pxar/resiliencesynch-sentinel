@@ -1,6 +1,6 @@
 {
   "name": "resiliencesynch-sentinel",
-  "version": "2.0.0",
+  "version": "2.0.2",
   "description": "ResilienceSynch Sentinel - AI-powered frontline platform security module for resiliencesynch.au",
   "private": true,
   "type": "module",
