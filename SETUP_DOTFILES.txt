@@ -1,0 +1,4 @@
+RENAME AFTER UNZIP:
+- env.example -> .env (copy, fill secrets)
+- github-workflows/security.yml -> .github/workflows/security.yml (move folder)
+Dotfiles are provided with safe names so they survive zip extraction on Windows.
