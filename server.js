@@ -127,7 +127,7 @@ app.use((req, res, next) => {
 // 1.3.2 fix: health was defined AFTER the pipeline, so localhost health checks
 // (Host: localhost:8080) were blocked as SSRF and Coolify saw the app as down.
 app.get('/api/v1/health', (req, res) => {
-  res.json({ status: 'protected', mode: MODE, uptime: process.uptime(), events: store.events.length, intelUpdatedAt: store.intel.updatedAt, version: '2.0.5' });
+  res.json({ status: 'protected', mode: MODE, uptime: process.uptime(), events: store.events.length, intelUpdatedAt: store.intel.updatedAt, version: '2.0.6' });
 });
 
 // ---- 2-4. Front-door pipeline for /api/* and /gateway/* ----

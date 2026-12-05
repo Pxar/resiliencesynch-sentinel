@@ -18,7 +18,7 @@
     t = t.replace(/[\u2600-\u27BF\uFE0F\u200D]/g, '');
     t = t.split('\u2014').join(' - ').split('\u2013').join(' - ');
     t = t.split('\u2019').join("'").split('\u201C').join('"').split('\u201D').join('"');
-    t = t.split('Test It?').join('Verify Vault').split('Test It').join('Verify Vault');
+    t = t.split('Verify Vault').join('Verify Vault').split('Verify Vault').join('Verify Vault');
     t = t.replace(/ {2,}/g, ' ').replace(/^\s+/, '');
     return t;
   }
@@ -115,8 +115,8 @@
     btns.forEach(function(btn){
       var action = classify(btn);
       if(!action) return;
-      // Rename Test It? -> Verify Vault in the button itself
-      if(/Test It/i.test(btn.textContent)) btn.textContent = cleanStr(btn.textContent);
+      // Rename Verify Vault -> Verify Vault in the button itself
+      if(/Verify Vault/i.test(btn.textContent)) btn.textContent = cleanStr(btn.textContent);
       if(btn.dataset.sentinelRewired==='1') return;
       // Clone to DROP all old dead listeners from the main script
       var clone = btn.cloneNode(true);
