@@ -17,33 +17,55 @@
  */
 
 import express from 'express';
+import sentinelProxy from "./proxy.js";
 import helmet from 'helmet';
+import sentinelProxy from "./proxy.js";
 import cors from 'cors';
+import sentinelProxy from "./proxy.js";
 import cookieParser from 'cookie-parser';
+import sentinelProxy from "./proxy.js";
 import path from 'path';
+import sentinelProxy from "./proxy.js";
 import { fileURLToPath } from 'url';
+import sentinelProxy from "./proxy.js";
 import { randomUUID } from 'crypto';
+import sentinelProxy from "./proxy.js";
 
 import { wafInspect } from './src/edge/waf.js';
+import sentinelProxy from "./proxy.js";
 import { botScore } from './src/edge/botDetector.js';
+import sentinelProxy from "./proxy.js";
 import { rateLimitCheck, pinAttemptCheck } from './src/edge/rateLimiter.js';
+import sentinelProxy from "./proxy.js";
 import { tenantGuard, requireRole } from './src/auth/tenantGuard.js';
+import sentinelProxy from "./proxy.js";
 import { anomalyScore, recordBehaviour } from './src/ai/anomaly.js';
+import sentinelProxy from "./proxy.js";
 import { getThreatIntel, refreshThreatIntel, matchIntelToStack } from './src/ai/threatIntel.js';
+import sentinelProxy from "./proxy.js";
 import { scanCodebase, listFixes, approveFix } from './src/ai/autoFixer.js';
+import sentinelProxy from "./proxy.js";
 import { scanUpload } from './src/vault/fileScanner.js';
+import sentinelProxy from "./proxy.js";
 import { encryptByok, decryptByok } from './src/vault/byok.js';
+import sentinelProxy from "./proxy.js";
 import { sanitizeForLLM } from './src/ai/promptSanitizer.js';
+import sentinelProxy from "./proxy.js";
 import { audit, getAudit, verifyAuditChain } from './src/audit/auditLog.js';
+import sentinelProxy from "./proxy.js";
 import { notifyAdmin, notifyWebhook } from './src/notify/notifier.js';
+import sentinelProxy from "./proxy.js";
 import { geoLookup, hotspotAggregate } from './src/map/geo.js';
+import sentinelProxy from "./proxy.js";
 import { runPentest, buildReport } from './src/pentest/engine.js';
+import sentinelProxy from "./proxy.js";
 import { wiredRoutes } from './integration/wiredRoutes.js';
+import sentinelProxy from "./proxy.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const app = express();
-const sentinelProxy = require("./proxy.js");
+
 const PORT = process.env.PORT || 8080;
 const MODE = process.env.SENTINEL_MODE || 'enforce'; // enforce | monitor | learning
 
