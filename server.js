@@ -43,6 +43,7 @@ import { wiredRoutes } from './integration/wiredRoutes.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const app = express();
+const sentinelProxy = require("./proxy.js");
 const PORT = process.env.PORT || 8080;
 const MODE = process.env.SENTINEL_MODE || 'enforce'; // enforce | monitor | learning
 
@@ -127,7 +128,7 @@ app.use((req, res, next) => {
 // 1.3.2 fix: health was defined AFTER the pipeline, so localhost health checks
 // (Host: localhost:8080) were blocked as SSRF and Coolify saw the app as down.
 app.get('/api/v1/health', (req, res) => {
-  res.json({ status: 'protected', mode: MODE, uptime: process.uptime(), events: store.events.length, intelUpdatedAt: store.intel.updatedAt, version: '2.0.7' });
+  res.json({ status: 'protected', mode: MODE, uptime: process.uptime(), events: store.events.length, intelUpdatedAt: store.intel.updatedAt, version: '2.1.0' });
 });
 
 // ---- 2-4. Front-door pipeline for /api/* and /gateway/* ----
@@ -421,6 +422,8 @@ function seed() {
 }
 seed();
 
+app.get("/api/v1/proxy/status", sentinelProxy.statusHandler);
+app.use(sentinelProxy.middleware);
 app.listen(PORT, () => {
   console.log(`ðŸ›¡ï¸  ResilienceSynch Sentinel running on :${PORT} â€” mode=${MODE} â€” https://resiliencesynch.au`);
   console.log(`   Dashboard: http://localhost:${PORT}/`);
