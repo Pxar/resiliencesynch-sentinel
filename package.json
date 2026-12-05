@@ -1,0 +1,28 @@
+{
+  "name": "resiliencesynch-sentinel",
+  "version": "2.0.0",
+  "description": "ResilienceSynch Sentinel - AI-powered frontline platform security module for resiliencesynch.au",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "test": "node --test tests/smoke.test.js tests/wiring.test.js",
+    "scan": "node src/ai/autoFixer.js --scan",
+    "threat-intel": "node src/ai/threatIntel.js --refresh",
+    "verify": "node --check server.js && node --test tests/"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.2.0",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "uuid": "^9.0.1"
+  }
+}

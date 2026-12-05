@@ -1,0 +1,5 @@
+name = "resiliencesynch-sentinel-edge"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+# Route all resiliencesynch.au traffic through this worker:
+# routes = [{ pattern = "resiliencesynch.au/*", zone_name = "resiliencesynch.au" }, { pattern = "*.resiliencesynch.au/*", zone_name = "resiliencesynch.au" }]

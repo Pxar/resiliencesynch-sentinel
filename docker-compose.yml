@@ -1,0 +1,55 @@
+services:
+  sentinel:
+    build: .
+    image: resiliencesynch/sentinel:1.0.0
+    container_name: sentinel
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - NODE_ENV=production
+      - PORT=8080
+      - SENTINEL_MODE=${SENTINEL_MODE:-enforce}
+      - JWT_SECRET=${JWT_SECRET}
+      - KMS_KEY_ID=${KMS_KEY_ID}
+      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL}
+      - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN}
+      - CLOUDFLARE_ZONE_ID=${CLOUDFLARE_ZONE_ID}
+    volumes:
+      - sentinel-data:/app/data
+    networks:
+      - sentinel-net
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+
+  # Optional: local Postgres with RLS for production tenant isolation.
+  # In Coolify, use your managed Postgres and apply sql/rls.sql
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: resiliencesynch
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./sql/rls.sql:/docker-entrypoint-initdb.d/01-rls.sql:ro
+    networks:
+      - sentinel-net
+    ports:
+      - "5432:5432"
+
+volumes:
+  sentinel-data:
+  pg-data:
+
+networks:
+  sentinel-net:
+    driver: bridge
