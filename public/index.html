@@ -190,6 +190,5 @@ async function retestPentest(){ if(!currentPentestId) return; const s=document.g
 async function showPentestReport(format){ if(!currentPentestId){ document.getElementById('pentestReport').textContent='Run a pentest first.'; return; } const r=await j('/api/v1/pentest/runs/'+currentPentestId+'/report?format='+format); const el=document.getElementById('pentestReport'); if(!r.data?.report){ el.textContent='Report failed: HTTP '+r.status; return; } el.innerHTML='<b>'+format.toUpperCase()+' REPORT</b><pre style="white-space:pre-wrap;font-size:11px">'+esc(JSON.stringify(r.data.report,null,2).slice(0,6000))+'</pre>'; }
 function tick(){document.getElementById('clock').textContent=new Date().toLocaleString('en-AU',{timeZone:'Australia/Sydney'})}
 setInterval(tick,1000); tick(); initSentinelMap(); refreshAll(); refreshIntel(); setInterval(refreshAll,5000);
-</script> <script src="/sentinel-fix-2.0.4.js"></script>
-<script src="/sentinel-fix-2.0.5.js"></script><script src="/sentinel-fix-2.0.6.js"></script></body></html>
+</script><script src="/sentinel-fix-2.0.7.js"></script></body></html>
 
