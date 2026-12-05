@@ -1,5 +1,5 @@
-/**
- * ResilienceSynch Sentinel 1.3 — Frontline AI Security Module (fixed build: complete src/ + tests/ + wired routes + real OSM map)
+﻿/**
+ * ResilienceSynch Sentinel 1.3 â€” Frontline AI Security Module (fixed build: complete src/ + tests/ + wired routes + real OSM map)
  * The door to resiliencesynch.au. Every request in/out passes through here.
  *
  * Pipeline (in order):
@@ -13,7 +13,7 @@
  *  8. Immutable audit (hash-chained) + real-time notify + map hotspot
  *
  * Modes: monitor | learning | enforce (env SENTINEL_MODE)
- * In monitor, blocks are logged but not enforced — use for first 48h.
+ * In monitor, blocks are logged but not enforced â€” use for first 48h.
  */
 
 import express from 'express';
@@ -80,7 +80,7 @@ function pushEvent(ev) {
   return full;
 }
 
-// ---- Hardening headers — Leaflet + OpenStreetMap allowed, nothing else ----
+// ---- Hardening headers â€” Leaflet + OpenStreetMap allowed, nothing else ----
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
@@ -123,24 +123,24 @@ app.use((req, res, next) => {
   next();
 });
 
-// ---- Health (no auth, for Coolify) — MUST be BEFORE the WAF pipeline ----
+// ---- Health (no auth, for Coolify) â€” MUST be BEFORE the WAF pipeline ----
 // 1.3.2 fix: health was defined AFTER the pipeline, so localhost health checks
 // (Host: localhost:8080) were blocked as SSRF and Coolify saw the app as down.
 app.get('/api/v1/health', (req, res) => {
-  res.json({ status: 'protected', mode: MODE, uptime: process.uptime(), events: store.events.length, intelUpdatedAt: store.intel.updatedAt, version: '2.0.0' });
+  res.json({ status: 'protected', mode: MODE, uptime: process.uptime(), events: store.events.length, intelUpdatedAt: store.intel.updatedAt, version: '2.0.4' });
 });
 
 // ---- 2-4. Front-door pipeline for /api/* and /gateway/* ----
 app.use(['/api', '/gateway'], async (req, res, next) => {
-  // Health bypass — defense in depth, even if route order changes later
+  // Health bypass â€” defense in depth, even if route order changes later
   if (req.path === '/api/v1/health' || req.path === '/health') return next();
-  // 2.0: admin test endpoints bypass the attacker pipeline — Simulate + Pentest are admin actions that
+  // 2.0: admin test endpoints bypass the attacker pipeline â€” Simulate + Pentest are admin actions that
   // deliberately send attack-shaped payloads to TEST the controls. Blocking them here would make the
   // test itself fail silently. They only create synthetic events / run read-only checks, never real exploits.
   if (req.path === '/api/v1/security/simulate-attack' || req.path.startsWith('/api/v1/pentest')) return next();
   const ip = req.clientIp;
 
-  // Isolated IP / tenant — immediate drop
+  // Isolated IP / tenant â€” immediate drop
   if (store.isolatedIPs.has(ip)) {
     const ev = pushEvent({ type: 'ISOLATED_IP', severity: 'high', action: 'BLOCK', ip, geo: req.geo, path: req.path, detail: 'Request from isolated IP dropped at door', tenant: req.tenantSlug });
     return res.status(403).json({ error: 'isolated', requestId: req.id, eventId: ev.id });
@@ -159,7 +159,7 @@ app.use(['/api', '/gateway'], async (req, res, next) => {
     const ev = pushEvent({ type: 'AI_BOT', severity: 'high', action: MODE === 'enforce' ? 'BLOCK' : 'LOG', ip, geo: req.geo, path: req.path, detail: `Bot score ${bot.score}: ${bot.reasons.join(', ')}`, tenant: req.tenantSlug });
     if (MODE === 'enforce') return res.status(403).json({ error: 'bot_blocked', requestId: req.id, eventId: ev.id });
   } else if (bot.score >= 55) {
-    pushEvent({ type: 'SUSPECT_BOT', severity: 'medium', action: 'CHALLENGE', ip, geo: req.geo, path: req.path, detail: `Challenge — bot score ${bot.score}`, tenant: req.tenantSlug });
+    pushEvent({ type: 'SUSPECT_BOT', severity: 'medium', action: 'CHALLENGE', ip, geo: req.geo, path: req.path, detail: `Challenge â€” bot score ${bot.score}`, tenant: req.tenantSlug });
     // In real Cloudflare deploy, this becomes a Managed Challenge. Here we add a delay + header.
     res.setHeader('X-Sentinel-Challenge', '1');
   }
@@ -171,7 +171,7 @@ app.use(['/api', '/gateway'], async (req, res, next) => {
     return res.status(429).json({ error: 'rate_limited', retryAfter: rl.retryAfter, requestId: req.id, eventId: ev.id });
   }
 
-  // Anomaly — learns what "normal" looks like per tenant
+  // Anomaly â€” learns what "normal" looks like per tenant
   const anomaly = anomalyScore(req, store.baselines);
   recordBehaviour(req, store.baselines);
   if (anomaly.score >= 80) {
@@ -188,7 +188,7 @@ app.use(['/api', '/gateway'], async (req, res, next) => {
 
 // ---- Health lives above, before the WAF pipeline (see 1.3.2 fix) ----
 
-// ---- Security APIs (protected by tenantGuard in production — demo allows dashboard) ----
+// ---- Security APIs (protected by tenantGuard in production â€” demo allows dashboard) ----
 
 // Status + stats for SOC dashboard
 app.get('/api/v1/security/status', (req, res) => {
@@ -218,7 +218,7 @@ app.get('/api/v1/security/map/hotspots', (req, res) => {
   res.json(hotspotAggregate(store.events));
 });
 
-// Threat intel — live + cached
+// Threat intel â€” live + cached
 app.get('/api/v1/security/threat-intel', async (req, res) => {
   const intel = await getThreatIntel(store);
   res.json(intel);
@@ -256,7 +256,7 @@ app.post('/api/v1/security/fixes/:id/reject', (req, res) => {
   res.json({ ok: true, fix });
 });
 
-// ---- Sentinel 2.0 Pentest — AI-native, human-validated, continuous ----
+// ---- Sentinel 2.0 Pentest â€” AI-native, human-validated, continuous ----
 // Runs the engine (real control tests, not scanner guesses), stores the run, human-validates findings.
 app.post('/api/v1/pentest/run', async (req, res) => {
   try {
@@ -264,7 +264,7 @@ app.post('/api/v1/pentest/run', async (req, res) => {
     const run = await runPentest({ scope, mode, categories });
     store.pentestRuns.unshift(run);
     if (store.pentestRuns.length > 50) store.pentestRuns.length = 50;
-    pushEvent({ type: 'PENTEST_RUN', severity: run.summary.fail ? 'high' : 'low', action: 'ALLOW', ip: req.clientIp, geo: req.geo, path: req.path, detail: `Pentest run ${run.id.slice(0, 8)} — Grade ${run.grade} (${run.score}/100), ${run.summary.fail} proven exploit(s), ${run.summary.needsHuman} need human review` });
+    pushEvent({ type: 'PENTEST_RUN', severity: run.summary.fail ? 'high' : 'low', action: 'ALLOW', ip: req.clientIp, geo: req.geo, path: req.path, detail: `Pentest run ${run.id.slice(0, 8)} â€” Grade ${run.grade} (${run.score}/100), ${run.summary.fail} proven exploit(s), ${run.summary.needsHuman} need human review` });
     res.json({ ok: true, run });
   } catch (e) { res.status(500).json({ ok: false, error: String(e?.message || e) }); }
 });
@@ -277,7 +277,7 @@ app.post('/api/v1/pentest/runs/:id/findings/:findingId/validate', (req, res) => 
   if (verdict === 'confirm') f.validation = { status: 'HUMAN_VALIDATED', validatedBy: 'admin', validatedAt: new Date().toISOString(), note };
   else if (verdict === 'dismiss') f.validation = { status: 'DISMISSED', validatedBy: 'admin', validatedAt: new Date().toISOString(), note };
   else return res.status(400).json({ ok: false, error: 'verdict must be confirm|dismiss' });
-  pushEvent({ type: 'PENTEST_VALIDATED', severity: 'low', action: 'ALLOW', ip: req.clientIp, geo: req.geo, path: req.path, detail: `Human ${verdict} on ${f.id} — ${f.title}` });
+  pushEvent({ type: 'PENTEST_VALIDATED', severity: 'low', action: 'ALLOW', ip: req.clientIp, geo: req.geo, path: req.path, detail: `Human ${verdict} on ${f.id} â€” ${f.title}` });
   res.json({ ok: true, finding: f });
 });
 app.post('/api/v1/pentest/runs/:id/retest', async (req, res) => {
@@ -285,7 +285,7 @@ app.post('/api/v1/pentest/runs/:id/retest', async (req, res) => {
   const run = await runPentest({ scope: prev.scope, mode: prev.mode });
   run.retestOf = prev.id;
   store.pentestRuns.unshift(run); if (store.pentestRuns.length > 50) store.pentestRuns.length = 50;
-  pushEvent({ type: 'PENTEST_RETEST', severity: 'low', action: 'ALLOW', ip: req.clientIp, geo: req.geo, path: req.path, detail: `Pentest retest of ${prev.id.slice(0, 8)} -> ${run.id.slice(0, 8)} — Grade ${run.grade} (${run.score}/100)` });
+  pushEvent({ type: 'PENTEST_RETEST', severity: 'low', action: 'ALLOW', ip: req.clientIp, geo: req.geo, path: req.path, detail: `Pentest retest of ${prev.id.slice(0, 8)} -> ${run.id.slice(0, 8)} â€” Grade ${run.grade} (${run.score}/100)` });
   res.json({ ok: true, run });
 });
 app.get('/api/v1/pentest/runs/:id/report', (req, res) => {
@@ -294,24 +294,27 @@ app.get('/api/v1/pentest/runs/:id/report', (req, res) => {
   res.json({ ok: true, report: buildReport(run, format) });
 });
 
-// Simulate an attack — for demo / tabletop / board reporting (safe, synthetic)
+// Simulate an attack â€” for demo / tabletop / board reporting (safe, synthetic)
 app.post('/api/v1/security/simulate-attack', (req, res) => {
-  const { kind = 'sqli', country = 'RU', city = 'Moscow' } = req.body || {};
+  const _rawKind = (req.body && (req.body.kind || req.body.type)) || 'sqli';
+    const _kindMap = { sql_injection:'sqli', sqli:'sqli', sql:'sqli', bola_attempt:'bola', bola:'bola', ai_bot:'bot', bot:'bot', credential_stuffing:'brute', stuffing:'brute', brute:'brute', pin_brute:'pin', pin:'pin', xss:'xss', port_scan:'scan', scan:'scan' };
+    const kind = _kindMap[String(_rawKind).toLowerCase()] || 'sqli';
+    const { country = 'RU', city = 'Moscow' } = req.body || {};
   const templates = {
     sqli: { type: 'SQL_INJECTION', severity: 'high', detail: "Blocked SQLi: ' OR 1=1 -- on /api/plans" },
     xss: { type: 'XSS', severity: 'high', detail: 'Blocked stored XSS <script> in evidence upload' },
-    bot: { type: 'AI_BOT', severity: 'high', detail: 'AI scanner probing /api/* — 240 req/min, headless fingerprint' },
-    bola: { type: 'BOLA_ATTEMPT', severity: 'critical', detail: 'Tenant A tried to read Tenant B plan via swapped ID — RLS denied' },
-    brute: { type: 'CREDENTIAL_STUFFING', severity: 'high', detail: 'Credential stuffing on /auth/login — 38 attempts, backoff applied' },
-    pin: { type: 'PIN_BRUTE', severity: 'medium', detail: 'Emergency PIN brute force — locked after 4 fails' },
-    scan: { type: 'PORT_SCAN', severity: 'medium', detail: 'Port scan probing internal ports — dropped' },
+    bot: { type: 'AI_BOT', severity: 'high', detail: 'AI scanner probing /api/* â€” 240 req/min, headless fingerprint' },
+    bola: { type: 'BOLA_ATTEMPT', severity: 'critical', detail: 'Tenant A tried to read Tenant B plan via swapped ID â€” RLS denied' },
+    brute: { type: 'CREDENTIAL_STUFFING', severity: 'high', detail: 'Credential stuffing on /auth/login â€” 38 attempts, backoff applied' },
+    pin: { type: 'PIN_BRUTE', severity: 'medium', detail: 'Emergency PIN brute force â€” locked after 4 fails' },
+    scan: { type: 'PORT_SCAN', severity: 'medium', detail: 'Port scan probing internal ports â€” dropped' },
   };
   const t = templates[kind] || templates.sqli;
   const ev = pushEvent({ ...t, action: 'BLOCK', ip: `203.0.113.${Math.floor(Math.random() * 200) + 1}`, geo: { country, city, lat: -33 + Math.random() * 60, lng: 20 + Math.random() * 100 }, path: '/api/simulate', detail: t.detail });
   res.json(ev);
 });
 
-// Isolate / release — admin actions
+// Isolate / release â€” admin actions
 app.post('/api/v1/security/isolate', (req, res) => {
   const { ip, tenant, reason } = req.body || {};
   if (ip) store.isolatedIPs.add(ip);
@@ -326,20 +329,20 @@ app.post('/api/v1/security/release', (req, res) => {
   res.json({ ok: true });
 });
 
-// ---- WIRED REAL ROUTES — plan / crisis / evidence behind tenantGuard ----
+// ---- WIRED REAL ROUTES â€” plan / crisis / evidence behind tenantGuard ----
 // These REPLACE the demo plan routes. They are mounted before any legacy/demo
 // handler so they take precedence. Legacy routes are wrapped separately in server.wired.js.
 app.use('/api/v1/tenants/:tenantId', wiredRoutes);
 
 // ---- Tenant-guarded core APIs (wired, not demo) ----
-// Demo GET /plans/:planId and POST /plans removed — now served by routes/plans.wired.js
+// Demo GET /plans/:planId and POST /plans removed â€” now served by routes/plans.wired.js
 // with full CRUD, 36-item assessment, and dependency mapping.
 
-// ---- Emergency PIN link — exponential backoff ----
+// ---- Emergency PIN link â€” exponential backoff ----
 app.post('/api/v1/emergency/:linkId/pin', (req, res) => {
   const { linkId } = req.params;
   const { pin } = req.body || {};
-  const check = pinAttemptCheck(store, linkId, pin === '1234'); // demo: correct PIN is 1234 — replace with real hash compare
+  const check = pinAttemptCheck(store, linkId, pin === '1234'); // demo: correct PIN is 1234 â€” replace with real hash compare
   if (!check.allowed) {
     pushEvent({ type: 'PIN_BRUTE', severity: 'medium', action: 'BLOCK', ip: req.clientIp, geo: req.geo, path: req.path, detail: `PIN locked for link ${linkId}: ${check.reason}` });
     return res.status(429).json({ error: 'pin_locked', retryAfter: check.retryAfter });
@@ -352,7 +355,7 @@ app.post('/api/v1/emergency/:linkId/pin', (req, res) => {
   res.json({ ok: true, view: 'emergency-offline' });
 });
 
-// ---- LLM Gateway — prompt-injection sanitized, BYOK encrypted ----
+// ---- LLM Gateway â€” prompt-injection sanitized, BYOK encrypted ----
 app.post('/api/v1/ai/draft', tenantGuard, (req, res) => {
   const { documentText = '', prompt = '' } = req.body || {};
   const clean = sanitizeForLLM(documentText, prompt);
@@ -370,7 +373,7 @@ app.post('/api/v1/vault/byok', tenantGuard, requireRole(['admin']), (req, res) =
   if (!provider || !apiKey) return res.status(400).json({ error: 'provider_and_apiKey_required' });
   const enc = encryptByok(apiKey);
   pushEvent({ type: 'BYOK_STORED', severity: 'low', action: 'ALLOW', ip: req.clientIp, geo: req.geo, path: req.path, detail: `BYOK key stored for ${provider} (AES-256-GCM, KMS)`, tenant: req.tenant?.id });
-  res.json({ ok: true, provider, encrypted: enc.ciphertext.slice(0, 32) + '…', keyId: enc.keyId, neverPlaintext: true });
+  res.json({ ok: true, provider, encrypted: enc.ciphertext.slice(0, 32) + 'â€¦', keyId: enc.keyId, neverPlaintext: true });
 });
 app.post('/api/v1/vault/byok/decrypt', tenantGuard, requireRole(['admin']), (req, res) => {
   try {
@@ -379,7 +382,7 @@ app.post('/api/v1/vault/byok/decrypt', tenantGuard, requireRole(['admin']), (req
   } catch { res.status(400).json({ error: 'decrypt_failed' }); }
 });
 
-// File upload — scanned before storage
+// File upload â€” scanned before storage
 app.post('/api/v1/vault/upload', tenantGuard, async (req, res) => {
   const { filename = 'evidence.pdf', contentBase64 = '', mime = 'application/pdf' } = req.body || {};
   const result = await scanUpload({ filename, contentBase64, mime });
@@ -396,7 +399,7 @@ app.post('/api/v1/vault/upload', tenantGuard, async (req, res) => {
 app.get('/api/v1/security/audit', (req, res) => res.json(getAudit(Number(req.query.limit || 100))));
 app.get('/api/v1/security/audit/verify', (req, res) => res.json(verifyAuditChain()));
 
-// Fallback — SPA
+// Fallback â€” SPA
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api')) return res.status(404).json({ error: 'not_found' });
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
@@ -405,10 +408,10 @@ app.get('*', (req, res) => {
 // Seed: a few realistic past events so the SOC map is alive on first load
 function seed() {
   const seeds = [
-    { type: 'AI_BOT', severity: 'high', action: 'BLOCK', ip: '185.220.101.4', geo: { country: 'NL', city: 'Amsterdam', lat: 52.37, lng: 4.89 }, path: '/api/auth/login', detail: 'AI scanner probing auth — 312 req/min, blocked' },
+    { type: 'AI_BOT', severity: 'high', action: 'BLOCK', ip: '185.220.101.4', geo: { country: 'NL', city: 'Amsterdam', lat: 52.37, lng: 4.89 }, path: '/api/auth/login', detail: 'AI scanner probing auth â€” 312 req/min, blocked' },
     { type: 'SQL_INJECTION', severity: 'high', action: 'BLOCK', ip: '45.155.204.12', geo: { country: 'RU', city: 'Moscow', lat: 55.75, lng: 37.61 }, path: '/api/plans', detail: "Blocked SQLi: UNION SELECT on /api/plans" },
-    { type: 'BOLA_ATTEMPT', severity: 'critical', action: 'BLOCK', ip: '103.75.10.22', geo: { country: 'IN', city: 'Mumbai', lat: 19.07, lng: 72.87 }, path: '/api/tenants/other/plans/99', detail: 'Cross-tenant BOLA attempt — RLS denied' },
-    { type: 'CREDENTIAL_STUFFING', severity: 'medium', action: 'BLOCK', ip: '196.251.100.9', geo: { country: 'ZA', city: 'Johannesburg', lat: -26.20, lng: 28.04 }, path: '/api/auth/login', detail: 'Credential stuffing — 47 attempts, backoff' },
+    { type: 'BOLA_ATTEMPT', severity: 'critical', action: 'BLOCK', ip: '103.75.10.22', geo: { country: 'IN', city: 'Mumbai', lat: 19.07, lng: 72.87 }, path: '/api/tenants/other/plans/99', detail: 'Cross-tenant BOLA attempt â€” RLS denied' },
+    { type: 'CREDENTIAL_STUFFING', severity: 'medium', action: 'BLOCK', ip: '196.251.100.9', geo: { country: 'ZA', city: 'Johannesburg', lat: -26.20, lng: 28.04 }, path: '/api/auth/login', detail: 'Credential stuffing â€” 47 attempts, backoff' },
     { type: 'XSS', severity: 'medium', action: 'BLOCK', ip: '91.240.118.77', geo: { country: 'DE', city: 'Berlin', lat: 52.52, lng: 13.40 }, path: '/api/evidence', detail: 'Stored XSS in evidence title blocked' },
   ];
   seeds.forEach(s => pushEvent(s));
@@ -419,7 +422,8 @@ function seed() {
 seed();
 
 app.listen(PORT, () => {
-  console.log(`🛡️  ResilienceSynch Sentinel running on :${PORT} — mode=${MODE} — https://resiliencesynch.au`);
+  console.log(`ðŸ›¡ï¸  ResilienceSynch Sentinel running on :${PORT} â€” mode=${MODE} â€” https://resiliencesynch.au`);
   console.log(`   Dashboard: http://localhost:${PORT}/`);
   console.log(`   Health: http://localhost:${PORT}/api/v1/health`);
 });
+
