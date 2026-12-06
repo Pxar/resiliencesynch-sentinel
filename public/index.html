@@ -38,7 +38,7 @@ h2{font-size:15px;margin:0 0 10px} .mapWrap{background:#081226;border:1px solid 
 @media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.two,.three{grid-template-columns:1fr}}
 </style></head>
 <body>
-<div class="top"><div class="logo">›¡</div><div class="title">ResilienceSynch Sentinel<small>Frontline AI Security - ¢ resiliencesynch.au - ¢ 24/7 - ¢ Mode: <span id="mode">enforce</span></small></div><div class="pill"><span class="dot"></span><span class="badge ok" id="statusPill">PROTECTED</span><span class="badge warn" id="clock"> - </span></div></div>
+<div class="top"><div class="logo">›¡</div><div class="title">ResilienceSynch Sentinel<small>Frontline AI Security - ¢ resiliencesynch.au - ¢ 24/7 - ¢ Mode: <span id="mode">enforce</span></small></div><div class="pill"><span class="dot"></span><span class="badge ok" id="statusPill">PROTECTED</span><span class="badge warn" id="clock"> - </span><button type="button" class="btn btn-green" id="btnMonitor" onclick="setSentinelMode('monitor')" style="padding:6px 10px;font-size:12px">Monitor</button><button type="button" class="btn btn-red" id="btnEnforce" onclick="setSentinelMode('enforce')" style="padding:6px 10px;font-size:12px">Enforce</button><span class="small" id="modeMsg" style="color:#38BDF8"></span></div></div>
 <div class="wrap">
 <div class="grid">
 <div class="card"><h3>Total events</h3><div class="big" id="kTotal"> - </div><div class="sub">All time in this session</div></div>
@@ -151,12 +151,35 @@ function renderHotspotsLeaflet(hotspots){
 }
 let hotspotsCache=[];
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+// Sentinel mode toggle - wired to the same endpoint the small dashboard uses.
+// Reads ?key= from the URL, POSTs with text/plain so no CORS preflight is needed.
+const _socParams = new URLSearchParams(location.search);
+const _socKey = _socParams.get('key') || '';
+async function setSentinelMode(m){
+  const msg = document.getElementById('modeMsg');
+  if (msg) msg.textContent = 'Saving ' + m + '...';
+  try {
+    const r = await fetch('/sentinel/api/mode?key=' + encodeURIComponent(_socKey), { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({mode:m}) });
+    const j = await r.json().catch(()=>({}));
+    if (msg) msg.textContent = r.ok ? ('Mode is now ' + j.mode) : ('Error: ' + (j.error||r.status));
+    await refreshAll();
+  } catch(e) { if (msg) msg.textContent = 'Error: ' + e.message; }
+}
+async function fetchProxyMode(){
+  if (!_socKey) return null;
+  try {
+    const r = await fetch('/sentinel/api/status?key=' + encodeURIComponent(_socKey));
+    const j = await r.json().catch(()=>({}));
+    return r.ok ? j.mode : null;
+  } catch { return null; }
+}
 function sevClass(s){return 'sev sev-'+(s||'low')}
 async function j(u,o){const r=await fetch(u,o);return {status:r.status,data:await r.json().catch(()=>({}))}}
 async function refreshAll(){
  const sev=document.getElementById('filterSev').value;
  const [st,ev,hs,vuln]=await Promise.all([j('/api/v1/security/status'),j('/api/v1/security/events?limit=60'+(sev?`&severity=${sev}`:'')),j('/api/v1/security/map/hotspots'),j('/api/v1/security/vulnerabilities')]);
- document.getElementById('mode').textContent=st.data.mode||'enforce';
+ const _proxyMode = await fetchProxyMode();
+ document.getElementById('mode').textContent=_proxyMode||st.data.mode||'enforce';
  document.getElementById('kTotal').textContent=st.data.stats?.total??' - ';
  document.getElementById('kBlocked').textContent=st.data.stats?.blocked??' - ';
  document.getElementById('kChall').textContent=st.data.stats?.challenged??' - ';

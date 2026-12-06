@@ -24,6 +24,7 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
+import fs from 'node:fs';
 
 import { wafInspect } from './src/edge/waf.js';
 import { botScore } from './src/edge/botDetector.js';
@@ -48,6 +49,24 @@ app.use((req,res,next)=>{ if(req.path.endsWith('.html')||req.path==='/') res.set
 
 const PORT = process.env.PORT || 8080;
 const MODE = process.env.SENTINEL_MODE || 'enforce'; // enforce | monitor | learning
+// SOC page must show the LIVE mode (saved by /sentinel/api/mode in /app/data/mode.json),
+// not just the env var at boot. Otherwise the toggle looks dead on the SOC page.
+// Permissive CSP for the SOC page only - it uses inline <style> + inline <script> + onclick="..."
+// Helmet's global CSP blocks inline, so SOC buttons never run. This header overrides Helmet for /index.html only.
+const SOC_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com https://unpkg.com; script-src-elem 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://unpkg.com; script-src-attr 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://unpkg.com; style-src-elem 'self' 'unsafe-inline' https://unpkg.com; style-src-attr 'self' 'unsafe-inline'; img-src 'self' data: https://*.tile.openstreetmap.org https://tile.openstreetmap.de https://*.tile.openstreetmap.de https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://*.arcgisonline.com; connect-src 'self' https://*.tile.openstreetmap.org https://tile.openstreetmap.de https://*.tile.openstreetmap.de https://*.basemaps.cartocdn.com https://server.arcgisonline.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+function getLiveMode(){
+  try {
+    const raw = fs.readFileSync('/app/data/mode.json', 'utf8');
+    const j = JSON.parse(raw);
+    if (j.mode === 'monitor' || j.mode === 'enforce' || j.mode === 'learning') return j.mode;
+  } catch {}
+  try {
+    const raw2 = fs.readFileSync(new URL('./data/mode.json', import.meta.url), 'utf8');
+    const j2 = JSON.parse(raw2);
+    if (j2.mode === 'monitor' || j2.mode === 'enforce' || j2.mode === 'learning') return j2.mode;
+  } catch {}
+  return MODE;
+}
 
 // ---- In-memory stores (production: replace with Redis + Postgres) ----
 // These are intentionally explicit so a solo operator can see the whole state.
@@ -106,6 +125,11 @@ app.use(cors({ origin: (o, cb) => cb(null, true), credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+// SOC page (/index.html) with its own CSP that allows its inline code - overrides Helmet for this page only.
+app.get('/index.html', (req, res) => {
+  res.setHeader('Content-Security-Policy', SOC_CSP);
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 // ---- 1. Fingerprint + Geo ----
@@ -196,7 +220,7 @@ app.use(['/api', '/gateway'], async (req, res, next) => {
 // Status + stats for SOC dashboard
 app.get('/api/v1/security/status', (req, res) => {
   res.json({
-    mode: MODE,
+    mode: getLiveMode(),
     status: store.isolatedTenants.size ? 'containing' : 'protected',
     stats: store.stats,
     intel: { updatedAt: store.intel.updatedAt, kevCount: store.intel.kev.length, advisories: store.intel.advisories.length },
@@ -424,6 +448,7 @@ app.use(sentinelProxy.middleware);
 // Fallback â€” SPA
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api')) return res.status(404).json({ error: 'not_found' });
+  res.setHeader('Content-Security-Policy', SOC_CSP);
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
