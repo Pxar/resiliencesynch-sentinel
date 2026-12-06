@@ -50,10 +50,12 @@ export async function middleware(req,res,next){
     const target = new URL(UPSTREAM);
     const upstreamUrl = target.origin + target.pathname.replace(/\/$/,'') + req.url;
     const _origHost224 = req.headers.host;
-    const _mappedHost224 = mapUpstreamHost_222(_origHost224);
+    const _mappedHost224 = mapUpstreamHost_222(_origHost224).split(':')[0];
     const headers = {...req.headers};
     headers['host'] = _mappedHost224;
     headers['x-forwarded-host'] = _mappedHost224;
+    headers['x-forwarded-proto'] = 'https';
+    headers['x-forwarded-port'] = '443';
     headers['x-forwarded-by']='ResilienceSynch-Sentinel';
     headers['x-sentinel-mode']=MODE;
     delete headers['content-length']; delete headers['accept-encoding']; headers['accept-encoding']='identity';
@@ -82,6 +84,7 @@ export default sentinelProxy;
 
 // 2.2.2 NOTE: When you build upstream headers, use Host: mapUpstreamHost_222(req.headers.host)
 // and pass mapUpstreamHost_222(req.headers.host) to rewriteLocation_222 / rewriteSetCookie_222 for Location + Set-Cookie.
+
 
 
 
