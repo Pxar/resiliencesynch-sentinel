@@ -43,7 +43,8 @@ import { wiredRoutes } from './integration/wiredRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const app = express();
+const app = express()
+app.use((req,res,next)=>{ if(req.path.endsWith('.html')||req.path==='/') res.setHeader('Content-Type','text/html; charset=utf-8'); if(req.path.endsWith('.js')) res.setHeader('Content-Type','application/javascript; charset=utf-8'); next(); });;
 
 const PORT = process.env.PORT || 8080;
 const MODE = process.env.SENTINEL_MODE || 'enforce'; // enforce | monitor | learning
