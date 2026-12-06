@@ -57,12 +57,34 @@ function isSentinelPath(p){ p=p||'/'; return p.startsWith('/api/v1/') || p.start
 export async function middleware(req,res,next){
   
     // Sentinel mode toggle API - admin only, same auth as /sentinel dashboard
-    if (req.url === '/sentinel/api/mode' && req.method === 'GET') {
+        const _hostForSentinel = String(req.headers.host || '').split(':')[0].toLowerCase();
+    const _isSentinelAdminHost = _hostForSentinel === 'sentinel-test.resiliencesynch.au' || _hostForSentinel === 'localhost' || _hostForSentinel === '127.0.0.1';
+    if (req.url.startsWith('/sentinel') && !_isSentinelAdminHost) {
+      // Not the admin host - do not leak Sentinel dashboard on a real workspace. Pass to upstream (which will 404).
+      // Fall through to normal proxy by NOT returning here - remove this block if you want to 404 instead.
+    }
+    if (req.url.startsWith('/sentinel') && !_isSentinelAdminHost) {
+      res.writeHead(404, {'content-type':'text/plain'});
+      res.end('Not found');
+      return;
+    }
+if (req.url === '/sentinel/api/mode' && req.method === 'GET') {
       res.writeHead(200, {'content-type':'application/json'});
       res.end(JSON.stringify({mode: MODE}));
       return;
     }
-    if (req.url === '/sentinel/api/mode' && req.method === 'POST') {
+        const _hostForSentinel = String(req.headers.host || '').split(':')[0].toLowerCase();
+    const _isSentinelAdminHost = _hostForSentinel === 'sentinel-test.resiliencesynch.au' || _hostForSentinel === 'localhost' || _hostForSentinel === '127.0.0.1';
+    if (req.url.startsWith('/sentinel') && !_isSentinelAdminHost) {
+      // Not the admin host - do not leak Sentinel dashboard on a real workspace. Pass to upstream (which will 404).
+      // Fall through to normal proxy by NOT returning here - remove this block if you want to 404 instead.
+    }
+    if (req.url.startsWith('/sentinel') && !_isSentinelAdminHost) {
+      res.writeHead(404, {'content-type':'text/plain'});
+      res.end('Not found');
+      return;
+    }
+if (req.url === '/sentinel/api/mode' && req.method === 'POST') {
       let body=''; for await (const c of req) body += c;
       try {
         const j = JSON.parse(body||'{}');
@@ -116,6 +138,7 @@ export default sentinelProxy;
 
 // 2.2.2 NOTE: When you build upstream headers, use Host: mapUpstreamHost_222(req.headers.host)
 // and pass mapUpstreamHost_222(req.headers.host) to rewriteLocation_222 / rewriteSetCookie_222 for Location + Set-Cookie.
+
 
 
 
