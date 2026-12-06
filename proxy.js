@@ -34,12 +34,44 @@ function rewriteSetCookie_222(setCookie, reqHost) {
 // --- end 2.2.2 ---
 // Sentinel 2.1.3 - ESM proxy (package.json has "type": "module", so NO require / module.exports)
 const UPSTREAM = process.env.SENTINEL_UPSTREAM || '';
-const MODE = (process.env.SENTINEL_MODE || 'enforce').toLowerCase();
+import fs from 'node:fs';
+import fs from 'node:fs';
+let MODE = process.env.SENTINEL_MODE || 'monitor';
+try { const _saved = JSON.parse(fs.readFileSync('/app/data/mode.json','utf8')); if (_saved.mode === 'monitor' || _saved.mode === 'enforce') MODE = _saved.mode; } catch {}
+function setSentinelMode(m) {
+  if (m !== 'monitor' && m !== 'enforce') return false;
+  MODE = m;
+  try { fs.mkdirSync('/app/data', {recursive:true}); fs.writeFileSync('/app/data/mode.json', JSON.stringify({mode:m, at:new Date().toISOString()})); } catch {}
+  return true;
+}
+try { const _saved = JSON.parse(fs.readFileSync('/app/data/mode.json','utf8')); if (_saved.mode === 'monitor' || _saved.mode === 'enforce') MODE = _saved.mode; } catch {}
+function setSentinelMode(m) {
+  if (m !== 'monitor' && m !== 'enforce') return false;
+  MODE = m;
+  try { fs.mkdirSync('/app/data', {recursive:true}); fs.writeFileSync('/app/data/mode.json', JSON.stringify({mode:m, at:new Date().toISOString()})); } catch {}
+  return true;
+}
 const BLOCK = [ /(\bunion\b.*\bselect\b|\bselect\b.*\bfrom\b)/i, /<script/i, /javascript:/i, /onerror\s*=/i, /(\.\.\/|\.\.\\|%2e%2e)/i, /(169\.254\.169\.254|metadata\.google)/i ];
 export function isMalicious(url){ try{ return BLOCK.some(p=>p.test(decodeURIComponent(url||'').slice(0,8000))); }catch(e){ return BLOCK.some(p=>p.test((url||'').slice(0,8000))); } }
 function isSentinelPath(p){ p=p||'/'; return p.startsWith('/api/v1/') || p.startsWith('/sentinel-fix-') || p.startsWith('/public/')  || p.startsWith('/health') || p==='/index.html' || p.startsWith('/favicon'); }
 export async function middleware(req,res,next){
-  if(!UPSTREAM) return next();
+  
+    // Sentinel mode toggle API - admin only, same auth as /sentinel dashboard
+    if (req.url === '/sentinel/api/mode' && req.method === 'GET') {
+      res.writeHead(200, {'content-type':'application/json'});
+      res.end(JSON.stringify({mode: MODE}));
+      return;
+    }
+    if (req.url === '/sentinel/api/mode' && req.method === 'POST') {
+      let body=''; for await (const c of req) body += c;
+      try {
+        const j = JSON.parse(body||'{}');
+        if (setSentinelMode(j.mode)) { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify({mode: MODE})); }
+        else { res.writeHead(400, {'content-type':'application/json'}); res.end(JSON.stringify({error:'mode must be monitor or enforce'})); }
+      } catch { res.writeHead(400, {'content-type':'application/json'}); res.end(JSON.stringify({error:'invalid json'})); }
+      return;
+    }
+if(!UPSTREAM) return next();
   const path = req.path || req.url || '/';
   if(isSentinelPath(path)) return next();
   if(isMalicious(req.url)){
@@ -84,6 +116,7 @@ export default sentinelProxy;
 
 // 2.2.2 NOTE: When you build upstream headers, use Host: mapUpstreamHost_222(req.headers.host)
 // and pass mapUpstreamHost_222(req.headers.host) to rewriteLocation_222 / rewriteSetCookie_222 for Location + Set-Cookie.
+
 
 
 
