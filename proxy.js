@@ -37,7 +37,7 @@ const UPSTREAM = process.env.SENTINEL_UPSTREAM || '';
 const MODE = (process.env.SENTINEL_MODE || 'enforce').toLowerCase();
 const BLOCK = [ /(\bunion\b.*\bselect\b|\bselect\b.*\bfrom\b)/i, /<script/i, /javascript:/i, /onerror\s*=/i, /(\.\.\/|\.\.\\|%2e%2e)/i, /(169\.254\.169\.254|metadata\.google)/i ];
 export function isMalicious(url){ try{ return BLOCK.some(p=>p.test(decodeURIComponent(url||'').slice(0,8000))); }catch(e){ return BLOCK.some(p=>p.test((url||'').slice(0,8000))); } }
-function isSentinelPath(p){ p=p||'/'; return p.startsWith('/api/v1/') || p.startsWith('/sentinel-fix-') || p.startsWith('/public/') || p==='/' || p.startsWith('/health') || p==='/index.html' || p.startsWith('/favicon'); }
+function isSentinelPath(p){ p=p||'/'; return p.startsWith('/api/v1/') || p.startsWith('/sentinel-fix-') || p.startsWith('/public/')  || p.startsWith('/health') || p==='/index.html' || p.startsWith('/favicon'); }
 export async function middleware(req,res,next){
   if(!UPSTREAM) return next();
   const path = req.path || req.url || '/';
@@ -49,8 +49,14 @@ export async function middleware(req,res,next){
   try{
     const target = new URL(UPSTREAM);
     const upstreamUrl = target.origin + target.pathname.replace(/\/$/,'') + req.url;
+    const _origHost224 = req.headers.host;
+    const _mappedHost224 = mapUpstreamHost_222(_origHost224);
     const headers = {...req.headers};
-    delete headers['host']; delete headers['content-length']; delete headers['accept-encoding']; headers['accept-encoding']='identity';
+    headers['host'] = _mappedHost224;
+    headers['x-forwarded-host'] = _mappedHost224;
+    headers['x-forwarded-by']='ResilienceSynch-Sentinel';
+    headers['x-sentinel-mode']=MODE;
+    delete headers['content-length']; delete headers['accept-encoding']; headers['accept-encoding']='identity';
     headers['x-forwarded-by']='ResilienceSynch-Sentinel';
     headers['x-sentinel-mode']=MODE;
     let body = undefined;
@@ -61,7 +67,8 @@ export async function middleware(req,res,next){
     const r = await fetch(upstreamUrl, {method:req.method, headers, body});
     const buf = Buffer.from(await r.arrayBuffer());
     const outHeaders = {};
-    r.headers.forEach((v,k)=>{ if(!['server','x-powered-by','content-encoding','transfer-encoding'].includes(k.toLowerCase())) outHeaders[k]=v; });
+    r.headers.forEach((v,k)=>{ const lk=k.toLowerCase(); if(['server','x-powered-by','content-encoding','transfer-encoding'].includes(lk)) return; if(lk==='location'){ outHeaders[k]=rewriteLocation_222(v,_origHost224,UPSTREAM); return; } outHeaders[k]=v; });
+    if(typeof r.headers.getSetCookie==='function'){ const _sc=r.headers.getSetCookie(); if(_sc && _sc.length) outHeaders['set-cookie']=rewriteSetCookie_222(_sc,_origHost224); }
     res.writeHead(r.status, outHeaders);
     res.end(buf);
   }catch(e){
@@ -74,5 +81,7 @@ const sentinelProxy = { middleware, statusHandler, isMalicious };
 export default sentinelProxy;
 
 // 2.2.2 NOTE: When you build upstream headers, use Host: mapUpstreamHost_222(req.headers.host)
-// and pass req.headers.host to rewriteLocation_222 / rewriteSetCookie_222 for Location + Set-Cookie.
+// and pass mapUpstreamHost_222(req.headers.host) to rewriteLocation_222 / rewriteSetCookie_222 for Location + Set-Cookie.
+
+
 
