@@ -1,4 +1,4 @@
-services:
+﻿services:
   sentinel:
     build: .
     image: resiliencesynch/sentinel:2.0.3
@@ -9,7 +9,7 @@ services:
     # "Bind for 0.0.0.0:8080 failed: port is already allocated".
     # Coolify's proxy routes your domain -> this container's internal 8080.
     # In Coolify UI, set the app Port = 8080 (container port), Domain = your domain.
-    # Do NOT set SENTINEL_HOST_PORT anymore — remove it if you added it.
+    # Do NOT set SENTINEL_HOST_PORT anymore â€” remove it if you added it.
     expose:
       - "8080"
     environment:
@@ -26,6 +26,7 @@ services:
       - sentinel-data:/app/data
     networks:
       - sentinel-net
+      - resilience-frontend-net
     read_only: true
     tmpfs:
       - /tmp
@@ -37,7 +38,7 @@ services:
 
   # Optional: local Postgres with RLS for production tenant isolation.
   # In Coolify, use your managed Postgres and apply sql/rls.sql
-  # No host ports for db either — internal-only (db:5432 on sentinel-net).
+  # No host ports for db either â€” internal-only (db:5432 on sentinel-net).
   db:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -58,3 +59,6 @@ volumes:
 networks:
   sentinel-net:
     driver: bridge
+  resilience-frontend-net:
+    external: true
+    name: tmt3ohu7s5lio9ui3ajed49b
