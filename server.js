@@ -106,7 +106,7 @@ app.use(cors({ origin: (o, cb) => cb(null, true), credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 // ---- 1. Fingerprint + Geo ----
 app.use((req, res, next) => {
@@ -401,6 +401,30 @@ app.post('/api/v1/vault/upload', tenantGuard, async (req, res) => {
 // Audit
 app.get('/api/v1/security/audit', (req, res) => res.json(getAudit(Number(req.query.limit || 100))));
 app.get('/api/v1/security/audit/verify', (req, res) => res.json(verifyAuditChain()));
+
+
+// Phase 3 2.2.0: Sentinel UI at /sentinel, / forwards to ResilienceSynch
+app.get('/sentinel', (req, res) => {
+  const KEY = process.env.SENTINEL_DASHBOARD_KEY || '';
+  if (KEY && req.query.key !== KEY && req.headers['x-sentinel-key'] !== KEY) { return res.status(403).send('Forbidden'); }
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+app.get('/sentinel/*', (req, res) => {
+  const KEY = process.env.SENTINEL_DASHBOARD_KEY || '';
+  if (KEY && req.query.key !== KEY && req.headers['x-sentinel-key'] !== KEY) { return res.status(403).send('Forbidden'); }
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+app.get('/', async (req, res, next) => {
+  const UP = process.env.SENTINEL_UPSTREAM || '';
+  if (!UP) { return res.sendFile(path.join(__dirname, 'public', 'index.html')); }
+  try {
+    const r = await fetch(UP + '/', { headers: { 'user-agent': req.headers['user-agent'] || 'Sentinel-Proxy' } });
+    const t = await r.text();
+    res.status(r.status);
+    const ct = r.headers.get('content-type'); if (ct) res.set('content-type', ct);
+    return res.send(t);
+  } catch(e) { return next(); }
+});
 
 app.get("/api/v1/proxy/status", sentinelProxy.statusHandler);
 app.use(sentinelProxy.middleware);

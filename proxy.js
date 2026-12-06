@@ -16,7 +16,7 @@ export async function middleware(req,res,next){
     const target = new URL(UPSTREAM);
     const upstreamUrl = target.origin + target.pathname.replace(/\/$/,'') + req.url;
     const headers = {...req.headers};
-    delete headers['host']; delete headers['content-length'];
+    delete headers['host']; delete headers['content-length']; delete headers['accept-encoding']; headers['accept-encoding']='identity';
     headers['x-forwarded-by']='ResilienceSynch-Sentinel';
     headers['x-sentinel-mode']=MODE;
     let body = undefined;
