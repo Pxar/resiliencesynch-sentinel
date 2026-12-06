@@ -1,3 +1,37 @@
+﻿// --- Sentinel 2.2.2 HOST_MAP_222 ---
+// sentinel-test is a test ALIAS for apex, not a workspace.
+// ResilienceSynch treats any subdomain as a workspace slug, so forwarding
+// Host: sentinel-test makes it look for workspace "sentinel-test" -> login loop.
+// Map test hosts to apex when forwarding to origin, rewrite cookies/redirects back.
+const HOST_MAP_222 = {
+  'sentinel-test.resiliencesynch.au': 'resiliencesynch.au',
+  'www.sentinel-test.resiliencesynch.au': 'resiliencesynch.au',
+  'sentinel-test': 'resiliencesynch.au',
+};
+function mapUpstreamHost_222(reqHost) {
+  if (!reqHost) return reqHost;
+  const h = String(reqHost).split(':')[0].toLowerCase();
+  return HOST_MAP_222[h] || reqHost;
+}
+function rewriteLocation_222(location, reqHost, upstreamOrigin) {
+  if (!location || !reqHost) return location;
+  try {
+    const u = new URL(location, upstreamOrigin);
+    if (u.hostname === 'origin.resiliencesynch.au' || u.hostname === 'resiliencesynch.au' || u.hostname === 'www.resiliencesynch.au') {
+      u.hostname = String(reqHost).split(':')[0];
+      u.protocol = 'https:';
+      return u.toString();
+    }
+    return location;
+  } catch { return location; }
+}
+function rewriteSetCookie_222(setCookie, reqHost) {
+  if (!setCookie) return setCookie;
+  const host = String(reqHost).split(':')[0];
+  const list = Array.isArray(setCookie) ? setCookie : [setCookie];
+  return list.map((c) => String(c).replace(/Domain=origin\.resiliencesynch\.au/gi, `Domain=${host}`));
+}
+// --- end 2.2.2 ---
 // Sentinel 2.1.3 - ESM proxy (package.json has "type": "module", so NO require / module.exports)
 const UPSTREAM = process.env.SENTINEL_UPSTREAM || '';
 const MODE = (process.env.SENTINEL_MODE || 'enforce').toLowerCase();
@@ -38,3 +72,7 @@ export async function middleware(req,res,next){
 export function statusHandler(req,res){ res.json({enabled:!!UPSTREAM, upstream:UPSTREAM||null, mode:MODE}); }
 const sentinelProxy = { middleware, statusHandler, isMalicious };
 export default sentinelProxy;
+
+// 2.2.2 NOTE: When you build upstream headers, use Host: mapUpstreamHost_222(req.headers.host)
+// and pass req.headers.host to rewriteLocation_222 / rewriteSetCookie_222 for Location + Set-Cookie.
+
