@@ -78,6 +78,18 @@ export async function middleware(req,res,next){
   const _url = req.url || '/';
   const _pathOnly = _url.split('?')[0];
   if (_pathOnly === '/sentinel' || _pathOnly === '/sentinel/' || _pathOnly.startsWith('/sentinel/')) {
+    // CORS preflight - browser sends OPTIONS before POST with application/json.
+    // PowerShell never sends this, which is why PowerShell worked and the button did not.
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Sentinel-Key',
+        'Access-Control-Max-Age': '86400',
+      });
+      res.end();
+      return;
+    }
     if (!_isAdminHost(req)) {
       res.writeHead(404, {'content-type':'text/plain'});
       res.end('Not found');
@@ -99,6 +111,8 @@ export async function middleware(req,res,next){
       let bodyObj = null;
       if (req.body && typeof req.body === 'object' && typeof req.body.mode === 'string') {
         bodyObj = req.body;
+      } else if (typeof req.body === 'string' && req.body.length) {
+        try { bodyObj = JSON.parse(req.body); } catch { _sendJson(res, {error:'invalid json'}, 400); return; }
       } else {
         let body = '';
         try { for await (const c of req) body += c; } catch {}

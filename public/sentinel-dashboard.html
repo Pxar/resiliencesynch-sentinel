@@ -58,7 +58,8 @@ async function load(){
 async function setMode(m){
   document.getElementById('msg').textContent = 'Saving ' + m + '...';
   try {
-    const r = await fetch('/sentinel/api/mode?key=' + encodeURIComponent(key), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode:m}) });
+    // text/plain = simple request, no CORS preflight. Body is still JSON.
+    const r = await fetch('/sentinel/api/mode?key=' + encodeURIComponent(key), { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({mode:m}) });
     const j = await r.json().catch(() => ({}));
     document.getElementById('msg').textContent = r.ok ? ('Mode is now ' + j.mode) : ('Error: ' + (j.error||r.status));
     await load();
