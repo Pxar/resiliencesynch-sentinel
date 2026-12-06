@@ -39,23 +39,32 @@ a{color:#7dd3fc} pre{background:#0b1220;border:1px solid #26314d;border-radius:1
 const params = new URLSearchParams(location.search);
 const key = params.get('key') || '';
 async function load(){
-  const r = await fetch('/sentinel/api/status?key=' + encodeURIComponent(key));
-  const j = await r.json();
-  document.getElementById('modeVal').textContent = j.mode || '-';
-  document.getElementById('hostVal').textContent = j.host || '-';
-  document.getElementById('upVal').textContent = j.upstream || '-';
-  document.getElementById('timeVal').textContent = j.time || '-';
-  const pill = document.getElementById('modePill');
-  pill.textContent = String(j.mode||'').toUpperCase();
-  pill.className = 'pill ' + String(j.mode||'monitor').toLowerCase();
-  document.getElementById('raw').textContent = JSON.stringify(j, null, 2);
+  try {
+    const r = await fetch('/sentinel/api/status?key=' + encodeURIComponent(key));
+    const j = await r.json();
+    document.getElementById('modeVal').textContent = j.mode || '-';
+    document.getElementById('hostVal').textContent = j.host || '-';
+    document.getElementById('upVal').textContent = j.upstream || '-';
+    document.getElementById('timeVal').textContent = j.time || '-';
+    const pill = document.getElementById('modePill');
+    pill.textContent = String(j.mode||'').toUpperCase();
+    pill.className = 'pill ' + String(j.mode||'monitor').toLowerCase();
+    document.getElementById('raw').textContent = JSON.stringify(j, null, 2);
+    if (!r.ok) document.getElementById('msg').textContent = 'Error: ' + (j.error || r.status);
+  } catch(e) {
+    document.getElementById('msg').textContent = 'Error loading status: ' + e.message;
+  }
 }
 async function setMode(m){
   document.getElementById('msg').textContent = 'Saving ' + m + '...';
-  const r = await fetch('/sentinel/api/mode?key=' + encodeURIComponent(key), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode:m}) });
-  const j = await r.json();
-  document.getElementById('msg').textContent = r.ok ? ('Mode is now ' + j.mode) : ('Error: ' + (j.error||r.status));
-  await load();
+  try {
+    const r = await fetch('/sentinel/api/mode?key=' + encodeURIComponent(key), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode:m}) });
+    const j = await r.json().catch(() => ({}));
+    document.getElementById('msg').textContent = r.ok ? ('Mode is now ' + j.mode) : ('Error: ' + (j.error||r.status));
+    await load();
+  } catch(e) {
+    document.getElementById('msg').textContent = 'Error: ' + e.message;
+  }
 }
 function openStatus(){ window.open('/api/v1/proxy/status', '_blank'); }
 load();
