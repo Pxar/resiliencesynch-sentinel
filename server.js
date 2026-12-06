@@ -402,6 +402,9 @@ app.post('/api/v1/vault/upload', tenantGuard, async (req, res) => {
 app.get('/api/v1/security/audit', (req, res) => res.json(getAudit(Number(req.query.limit || 100))));
 app.get('/api/v1/security/audit/verify', (req, res) => res.json(verifyAuditChain()));
 
+app.get("/api/v1/proxy/status", sentinelProxy.statusHandler);
+app.use(sentinelProxy.middleware);
+
 // Fallback â€” SPA
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api')) return res.status(404).json({ error: 'not_found' });
@@ -424,8 +427,6 @@ function seed() {
 }
 seed();
 
-app.get("/api/v1/proxy/status", sentinelProxy.statusHandler);
-app.use(sentinelProxy.middleware);
 app.listen(PORT, () => {
   console.log(`ðŸ›¡ï¸  ResilienceSynch Sentinel running on :${PORT} â€” mode=${MODE} â€” https://resiliencesynch.au`);
   console.log(`   Dashboard: http://localhost:${PORT}/`);
