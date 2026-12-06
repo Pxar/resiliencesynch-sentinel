@@ -126,7 +126,12 @@ export async function middleware(req,res,next){
     if (_pathOnly === '/sentinel' || _pathOnly === '/sentinel/') {
       try {
         const html = fs.readFileSync(path.join(__dirname, 'public', 'sentinel-dashboard.html'), 'utf8');
-        res.writeHead(200, {'content-type':'text/html'});
+        // Dashboard uses inline <style> + inline <script> + onclick="setMode(...)".
+        // Helmet's global CSP blocks inline execution, so the buttons look dead.
+        // Serve the admin-only dashboard with its own CSP that allows its inline code.
+        // Cloudflare beacon is allowed too so the second warning goes away - it is analytics only.
+        const dashboardCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.cloudflareinsights.com https://unpkg.com; script-src-elem 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://unpkg.com; script-src-attr 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:";
+        res.writeHead(200, {'content-type':'text/html', 'content-security-policy': dashboardCSP});
         res.end(html);
       } catch {
         res.writeHead(500, {'content-type':'text/plain'});
