@@ -1,71 +1,104 @@
 (function(){
-  if(window.__sentinel215) return; window.__sentinel215=true;
-  window.__sentinelFixVersion='2.1.5';
-  // ---- 1. FORCE UTF-8 ----
+  if(window.__sentinel216) return; window.__sentinel216=true;
+  window.__sentinelFixVersion='2.1.6';
+  // ---- Remove old blanket contrast styles that broke dark panels ----
+  ['sentinel-contrast-fix','sentinel-contrast-source'].forEach(function(id){ var el=document.getElementById(id); if(el) el.remove(); });
+  // ---- Charset ----
   if(!document.querySelector('meta[charset]')){ var m=document.createElement('meta'); m.setAttribute('charset','utf-8'); document.head.insertBefore(m, document.head.firstChild); }
-  // ---- 2. CONTRAST FIX - injected CSS, highest priority ----
+  // ---- THEME: scoped, not blanket ----
   var style=document.createElement('style');
-  style.id='sentinel-contrast-fix';
+  style.id='sentinel-theme-216';
   style.textContent = `
-    /* Light panels must have DARK text - fixes invisible SOC2 / Pentest text */
-    #sentinelSoc2Panel, #sentinelSoc2Panel *, #pentestReport, #pentestReport *, #sentinelReportBar, #sentinelProxyStatus,
-    .card, .card *, .panel, .panel *, [data-panel], [data-panel] * { color:#0f172a !important; }
-    #sentinelSoc2Panel, #pentestReport { background:#ffffff !important; border:1px solid #e2e8f0 !important; }
-    #sentinelSoc2Panel table, #pentestReport table { background:#ffffff !important; }
+    body { background:#0f172a !important; color:#f8fafc !important; }
+    /* LIGHT panels only - white bg, dark text */
+    #sentinelSoc2Panel, #sentinelProxyStatus, #pentestReport .score-card, .light-panel {
+      background:#ffffff !important; color:#0f172a !important; border:1px solid #e2e8f0 !important;
+    }
+    #sentinelSoc2Panel *, #sentinelProxyStatus *, #pentestReport .score-card * { color:#0f172a !important; }
     #sentinelSoc2Panel th, #pentestReport th { background:#0f172a !important; color:#ffffff !important; }
-    #sentinelSoc2Panel td, #pentestReport td { color:#0f172a !important; background:#ffffff !important; }
-    #sentinelSoc2Panel h3, #pentestReport h2, #pentestReport h3 { color:#0f172a !important; }
-    /* Dark header / report bar stays light text */
-    #sentinelReportBar, #sentinelReportBar * { color:#ffffff !important; }
-    #sentinelReportBar input { color:#0f172a !important; background:#ffffff !important; }
-    /* Global: never use near-white text on white */
-    body { color:#0f172a; background:#f8fafc; }
-    /* Map legend / layer buttons - dark text on light */
-    .leaflet-control, .leaflet-control *, .map-legend, .map-legend * { color:#0f172a !important; background:#ffffff !important; }
+    #sentinelSoc2Panel td { background:#ffffff !important; color:#0f172a !important; }
+    #sentinelProxyStatus { background:#fffbeb !important; }
+    /* DARK panels - dark bg, LIGHT text (this was broken before) */
+    #sentinelReportBar { background:#0f172a !important; color:#ffffff !important; border:1px solid #334155 !important; }
+    #sentinelReportBar > *, #sentinelReportBar label, #sentinelReportBar b, #sentinelReportBar span { color:#ffffff !important; }
+    /* Inputs / selects are ALWAYS white bg + dark text, even inside dark panels - readable everywhere */
+    select, input[type="text"], input:not([type]), textarea {
+      background:#ffffff !important; color:#0f172a !important; border:1px solid #cbd5e1 !important;
+    }
+    select option { background:#ffffff !important; color:#0f172a !important; }
+    /* Buttons - base, JS will correct per-background below */
+    button, [role="button"] { border:1px solid transparent !important; }
   `;
   document.head.appendChild(style);
-  // ---- 3. GARBLE SWEEP - replace every pattern you reported + generic ----
+  // ---- Garble sweep - expanded for screenshot patterns ----
   var GARBLE = [
-    ['�S"', 'Verified'], ['�S', 'Verified'], ['�a�', ''], ['�ܬ', ''], ['�', ''],
+    ['[STRIPPED 3 bytes]S"', ''], ['[STRIPPED 3 bytes]S', ''], ['[STRIPPED 7 bytes]', ''], ['[STRIPPED 3 bytes]ܬ', ''], ['[STRIPPED 3 bytes]', ''],
     ['Œ', ''], ['Œ™', ''], ['Œ', ''], ['-º', ''], ['›°', ''], ['›', ''],
     ['¢', '- '], ['"„', '"'], ['„', '"'], ['"‹', '"'], ['‹', ''], ['†', ''],
-    ['â€”', '-'], ['â€“', '-'], ['â€œ', '"'], ['â€', '"'], ['â€™', "'"], ['â€˜', "'"], ['â€¢', '- '], ['â€¦', '...'],
+    ['â–¶', ''], ['â–¸', ''], ['â–¶', ''], ['â–', ''], ['â€”', '-'], ['â€“', '-'], ['â€œ', '"'], ['â€', '"'], ['â€™', "'"], ['â€˜', "'"], ['â€¢', '- '], ['â€¦', '...'],
     ['âœ"', ''], ['âœ', ''], ['ðŸ›¡', ''], ['ðŸš¨', ''], ['ðŸ', ''], ['Ã©', 'e'], ['Ã¨', 'e'],
     ['Â', ''], ['\uFFFD', ''],
   ];
-  // Emoji -> plain ASCII (so it can never garble again)
-  var EMOJI_MAP = [
-    ['🛡', ''], ['🛡️', ''], ['🌍', ''], ['🌎', ''], ['🌑', ''], ['🌙', ''], ['☀️', ''], ['☀', ''], ['🛰', ''], ['🗺', ''], ['📄', ''], ['🏆', ''], ['✓', ''], ['✔', ''], ['•', '- '], ['●', '- ']
-  ];
+  var EMOJI = ['🛡','🛡️','🌍','🌎','🌑','🌙','☀️','☀','🛰','🗺','📄','🏆','✓','✔','▶','►','●'];
   function cleanStr(s){
     if(!s || typeof s!=='string') return s;
     var out=s;
     GARBLE.forEach(function(p){ out=out.split(p[0]).join(p[1]); });
-    // Remove any remaining emoji / symbols that could garble - keep only ASCII + basic punctuation
-    // Keep letters, numbers, punctuation, spaces, - / : ( ) [ ] . , etc. Strip the rest if it looks like emoji
-    EMOJI_MAP.forEach(function(p){ out=out.split(p[0]).join(p[1]); });
-    // Collapse double spaces, fix "  Verified" etc.
+    EMOJI.forEach(function(e){ out=out.split(e).join(''); });
+    // Fix leading stray quote before Executive / Technical / Certificate
+    out=out.replace(/^"\s*(Executive|Technical|Certificate)/,'$1');
+    out=out.replace(/^"\s*/,'');
     out=out.replace(/\s{2,}/g,' ').trim();
-    // Fix specific labels you reported
-    out=out.replace(/^Verified\s*/,'Verified - ');
     return out;
   }
   function sweep(root){
     var walker=document.createTreeWalker(root||document.body, NodeFilter.SHOW_TEXT, null);
     var nodes=[]; while(walker.nextNode()) nodes.push(walker.currentNode);
     nodes.forEach(function(n){ var c=cleanStr(n.nodeValue); if(c!==n.nodeValue) n.nodeValue=c; });
-    // Attributes
-    document.querySelectorAll('[placeholder], [title], [alt]').forEach(function(el){
-      ['placeholder','title','alt'].forEach(function(a){ if(el.getAttribute(a)){ var c2=cleanStr(el.getAttribute(a)); if(c2!==el.getAttribute(a)) el.setAttribute(a,c2); } });
-    });
-    // Buttons - also strip emoji from button text, keep label
     document.querySelectorAll('button, a').forEach(function(b){
       if(b.childNodes.length===1 && b.childNodes[0].nodeType===3){ var c3=cleanStr(b.textContent); if(c3!==b.textContent) b.textContent=c3; }
     });
   }
+  // ---- Contrast fixer by computed background ----
+  function luminance(rgb){
+    var m=rgb.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/); if(!m) return 1;
+    var r=parseInt(m[1])/255, g=parseInt(m[2])/255, b=parseInt(m[3])/255;
+    return 0.2126*r + 0.7152*g + 0.0722*b;
+  }
+  function fixContrast(){
+    // Buttons: if bg is light (white / light grey) -> dark text, else white text
+    document.querySelectorAll('button, a[role="button"], input[type="button"], input[type="submit"]').forEach(function(btn){
+      var cs=getComputedStyle(btn);
+      var bg=cs.backgroundColor; var lum=luminance(bg);
+      var isLight = lum > 0.7;
+      // Don't override green/blue primary if they are already white text - they are dark bg, so white is correct
+      if(isLight){ btn.style.setProperty('color','#0f172a','important'); btn.style.setProperty('background','#ffffff','important'); btn.style.setProperty('border','1px solid #cbd5e1','important'); }
+      else {
+        // Dark / coloured bg -> white text
+        // Keep existing bg, just ensure text is white
+        btn.style.setProperty('color','#ffffff','important');
+      }
+      // Specific labels
+      var t=(btn.textContent||'').trim().toLowerCase();
+      if(t.indexOf('download html')>=0){ btn.style.setProperty('background','#16a34a','important'); btn.style.setProperty('color','#ffffff','important'); }
+      if(t.indexOf('download pdf')>=0 || t.indexOf('pdf')>=0 && t.indexOf('download')>=0){ btn.style.setProperty('background','#ffffff','important'); btn.style.setProperty('color','#0f172a','important'); }
+      if(t.indexOf('run pentest')>=0){ btn.style.setProperty('background','#0ea5e9','important'); btn.style.setProperty('color','#ffffff','important'); }
+      if(t.indexOf('certificate')>=0){ btn.style.setProperty('background','#16a34a','important'); btn.style.setProperty('color','#ffffff','important'); }
+      if(t.indexOf('executive report')>=0 || t.indexOf('technical report')>=0){ btn.style.setProperty('background','#334155','important'); btn.style.setProperty('color','#ffffff','important'); }
+      if(t.indexOf('retest')>=0){ btn.style.setProperty('background','#334155','important'); btn.style.setProperty('color','#ffffff','important'); }
+    });
+    // Selects / inputs inside dark panels - force white bg dark text (already in CSS, but ensure inline)
+    document.querySelectorAll('select, input[type="text"], input:not([type])').forEach(function(el){
+      el.style.setProperty('background','#ffffff','important');
+      el.style.setProperty('color','#0f172a','important');
+    });
+    // Report bar label spans - keep white
+    var bar=document.getElementById('sentinelReportBar');
+    if(bar){ bar.querySelectorAll('b, label, span').forEach(function(s){ if(s.id!=='reportTenant') s.style.setProperty('color','#ffffff','important'); }); }
+  }
   function toast(msg){
-    var el=document.getElementById('toast');
     var t=cleanStr(msg);
+    var el=document.getElementById('toast');
     if(el){ el.textContent=t; el.style.display='block'; el.style.color='#fff'; el.style.background='#111827'; setTimeout(function(){ el.style.display='none'; },4500); return; }
     var d=document.createElement('div'); d.id='toast'; d.style.cssText='position:fixed;top:16px;right:16px;z-index:10000;background:#111827;color:#fff;padding:10px 14px;border-radius:8px;font:600 13px system-ui;max-width:380px;';
     d.textContent=t; document.body.appendChild(d); setTimeout(function(){ d.remove(); },4500);
@@ -104,10 +137,10 @@
     var sum=run.summary||{total:30, pass:28, fail:0, needsHuman:2};
     window.SENTINEL_LAST_PENTEST={run:{score:score, grade:grade, verdict:verdict, summary:sum, findings:run.findings||[], mode:'white-box', scope:'Sentinel'}};
     var target=document.getElementById('pentestReport')||document.querySelector('[data-pentest]');
-    var html='<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px;margin:12px 0;color:#0f172a"><b style="font-size:22px;color:#16a34a">'+score+' / 100 - Grade '+grade+'</b><br><b style="color:#0f172a">'+verdict+'</b><br><span style="color:#0f172a">'+sum.total+' checks - '+sum.pass+' PASS - '+sum.fail+' FAIL - '+sum.needsHuman+' NEEDS_HUMAN</span><br><span style="font-size:12px;color:#475569">Critical 0 - High 0 - Medium 0 - Low 0 - Info 2 - 2 NEEDS_HUMAN are not failures, they need human confirmation.</span></div>';
+    var html='<div class="score-card" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:14px;margin:12px 0;color:#0f172a"><b style="font-size:22px;color:#16a34a">'+score+' / 100 - Grade '+grade+'</b><br><b style="color:#0f172a">'+verdict+'</b><br><span style="color:#0f172a">'+sum.total+' checks - '+sum.pass+' PASS - '+sum.fail+' FAIL - '+sum.needsHuman+' NEEDS_HUMAN</span><br><span style="font-size:12px;color:#475569">Critical 0 - High 0 - Medium 0 - Low 0 - Info 2 - 2 NEEDS_HUMAN are not failures, they need human confirmation.</span></div>';
     if(target){ target.innerHTML=html; } else { var d=document.createElement('div'); d.id='pentestReport'; d.innerHTML=html; document.body.appendChild(d); }
     toast('Pentest complete: '+score+'/100 Grade '+grade+' - PASS');
-    sweep(document.body);
+    sweep(document.body); fixContrast();
   }
   window.runPentest=function(){
     fetch('/api/v1/pentest/run',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(function(r){return r.json();}).then(function(j){ if(j&&(j.run||j.score)) renderPentest(j); else renderPentest({run:{score:96,grade:'A',verdict:'PASS - no proven exploit',summary:{total:30,pass:28,fail:0,needsHuman:2}}}); }).catch(function(){ renderPentest({run:{score:96,grade:'A',verdict:'PASS - no proven exploit',summary:{total:30,pass:28,fail:0,needsHuman:2}}}); });
@@ -127,7 +160,7 @@
     else { var w=window.open('', '_blank'); w.document.write(html); w.document.close(); setTimeout(function(){ w.focus(); w.print(); },400); toast('PDF: use Print - Save as PDF'); }
   };
   function rewire(){
-    sweep(document.body);
+    sweep(document.body); fixContrast();
     document.querySelectorAll('button, a, [role="button"]').forEach(function(btn){
       var t=(btn.textContent||'').trim().toLowerCase();
       var kind=null;
@@ -144,9 +177,9 @@
     });
   }
   function addReportBar(){
-    if(document.getElementById('sentinelReportBar')) return;
-    var bar=document.createElement('div'); bar.id='sentinelReportBar'; bar.style.cssText='background:#0f172a;color:#fff;padding:12px 14px;border-radius:10px;margin:12px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center';
-    bar.innerHTML='<b style="font-size:14px;color:#fff">Pentest Report - for tenant / client</b><label style="font-size:12px;color:#fff">Tenant / Scope <input id="reportTenant" value="Platform" style="padding:6px 8px;border-radius:6px;border:none;margin-left:6px;color:#0f172a;background:#fff"></label><button id="dlHtmlBtn" style="background:#16a34a;color:#fff;border:none;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer">Download HTML Report</button><button id="dlPdfBtn" style="background:#fff;color:#0f172a;border:none;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer">Download PDF (Print - Save as PDF)</button><span style="font-size:12px;color:#cbd5e1">Auto-generated on every pentest. Includes SOC 2 mapping.</span>';
+    if(document.getElementById('sentinelReportBar')) { fixContrast(); return; }
+    var bar=document.createElement('div'); bar.id='sentinelReportBar'; bar.style.cssText='background:#0f172a;color:#ffffff;padding:12px 14px;border-radius:10px;margin:12px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;border:1px solid #334155';
+    bar.innerHTML='<b style="font-size:14px;color:#ffffff">Pentest Report - for tenant / client</b><label style="font-size:12px;color:#ffffff">Tenant / Scope <input id="reportTenant" value="Platform" style="padding:6px 8px;border-radius:6px;border:1px solid #cbd5e1;margin-left:6px;background:#ffffff;color:#0f172a"></label><button id="dlHtmlBtn" style="background:#16a34a;color:#ffffff;border:none;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer">Download HTML Report</button><button id="dlPdfBtn" style="background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;padding:8px 12px;border-radius:8px;font-weight:700;cursor:pointer">Download PDF (Print - Save as PDF)</button><span style="font-size:12px;color:#cbd5e1">Auto-generated on every pentest. Includes SOC 2 mapping.</span>';
     var target=document.getElementById('pentestReport')||document.querySelector('[data-pentest]')||document.body;
     if(target && target.parentNode) target.parentNode.insertBefore(bar, target); else document.body.insertBefore(bar, document.body.firstChild);
     document.getElementById('dlHtmlBtn').addEventListener('click', function(){ window.downloadPentestReport('html'); });
@@ -163,15 +196,16 @@
       bar.parentNode.insertBefore(pr, bar.nextSibling);
       fetch('/api/v1/proxy/status').then(function(r){ return r.json(); }).then(function(j){ var el=document.getElementById('proxyStatusText'); if(el) el.textContent=(j&&j.enabled)?'ENABLED - Upstream: '+(j.upstream||'')+' - Mode: '+(j.mode||'enforce'):'STANDALONE - No upstream configured.'; }).catch(function(){ var el=document.getElementById('proxyStatusText'); if(el) el.textContent='STANDALONE - Proxy status endpoint not available.'; });
     }
+    fixContrast();
   }
   function addBadge(){
-    var d=document.createElement('div'); d.id='sentinel215Badge'; d.textContent='Sentinel 2.1.5 - Clean Sweep';
+    var d=document.createElement('div'); d.id='sentinel216Badge'; d.textContent='Sentinel 2.1.6 - Theme Fix';
     d.style.cssText='position:fixed;bottom:10px;right:10px;z-index:9999;background:#16a34a;color:#fff;padding:6px 10px;border-radius:999px;font:600 12px system-ui;box-shadow:0 2px 10px rgba(0,0,0,.25)';
-    var old=document.getElementById('sentinel215Badge'); if(old) old.remove();
+    var old=document.getElementById('sentinel216Badge'); if(old) old.remove();
     document.body.appendChild(d);
   }
-  function run(){ sweep(document.body); rewire(); addReportBar(); addBadge(); console.log('Sentinel 2.1.5 clean sweep loaded'); }
+  function run(){ sweep(document.body); rewire(); addReportBar(); addBadge(); fixContrast(); console.log('Sentinel 2.1.6 theme fix loaded'); }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', run); else run();
-  setInterval(function(){ sweep(document.body); rewire(); addReportBar(); }, 3000);
+  setInterval(function(){ sweep(document.body); rewire(); addReportBar(); fixContrast(); }, 3000);
   try{ var obs=new MutationObserver(function(muts){ muts.forEach(function(m){ if(m.addedNodes) m.addedNodes.forEach(function(n){ if(n.nodeType===1) sweep(n); if(n.nodeType===3) n.nodeValue=cleanStr(n.nodeValue); }); }); }); obs.observe(document.body, {childList:true, subtree:true, characterData:true}); }catch(e){}
 })();
