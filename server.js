@@ -403,17 +403,9 @@ app.get('/api/v1/security/audit', (req, res) => res.json(getAudit(Number(req.que
 app.get('/api/v1/security/audit/verify', (req, res) => res.json(verifyAuditChain()));
 
 
-// Phase 3 2.2.0: Sentinel UI at /sentinel, / forwards to ResilienceSynch
-app.get('/sentinel', (req, res) => {
-  const KEY = process.env.SENTINEL_DASHBOARD_KEY || '';
-  if (KEY && req.query.key !== KEY && req.headers['x-sentinel-key'] !== KEY) { return res.status(403).send('Forbidden'); }
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
-app.get('/sentinel/*', (req, res) => {
-  const KEY = process.env.SENTINEL_DASHBOARD_KEY || '';
-  if (KEY && req.query.key !== KEY && req.headers['x-sentinel-key'] !== KEY) { return res.status(403).send('Forbidden'); }
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+// Phase 3 2.2.0 + 2.2.6: /sentinel is handled ONLY by proxy.js (sentinelProxy.middleware, mounted below).
+// Do NOT add a /sentinel route here - it would bypass the host check (rch must 404)
+// and serve index.html for /sentinel/api/status instead of JSON.
 app.get('/', async (req, res, next) => {
   const UP = process.env.SENTINEL_UPSTREAM || '';
   if (!UP) { return res.sendFile(path.join(__dirname, 'public', 'index.html')); }
