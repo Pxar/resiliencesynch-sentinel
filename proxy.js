@@ -8,6 +8,7 @@
 // FIX 1.3: login page Switch workspace link rewritten to apex, because the frontend link does nothing on both Sentinel and non-Sentinel workspaces.
 // FIX 1.4: garbled /login was gzip bytes treated as utf8. For /login only, force Accept-Encoding identity upstream so we get plain HTML to rewrite. Defensively gunzip/br-decompress if upstream still returns compressed, then strip Content-Encoding.
 // FIX 1.5: login POST 524. Two causes. (1) Upstream CSP with default-src 'self' blocks stylesheets/scripts when Host is rch but assets are from apex, so DevTools shows CSP blocks + stylesheet failed. Strip CSP for proxied HTML so Sentinel stays transparent. (2) POST body streaming could hang on Expect 100-continue / transfer-encoding mismatch, so Cloudflare waits 100s and returns 524. Fix POST streaming: handle 100-continue, drop transfer-encoding, end correctly, 30s timeout returns 504 not 524.
+// FIX 1.6: CSP in screenshot is from <meta http-equiv="Content-Security-Policy"> in HTML, not from header, so 1.5 header strip did not remove it. Strip meta CSP in /login HTML too. Also log login POST status/duration so we see the real failure, not Issues warnings.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,7 +85,12 @@ function rewriteLocation(location, reqHost, upstreamOrigin) {
 // All other HTML is streamed untouched. Only /login is buffered for this rewrite.
 function rewriteLoginSwitchLink(html, reqHost) {
   if (!html || typeof html !== 'string') return html;
-  if (!/switch workspace/i.test(html)) return html;
+  // FIX 1.6: Strip meta CSP tag. Header strip in 1.5 does not remove <meta http-equiv="Content-Security-Policy">.
+  // If we leave it, DevTools still shows CSP blocks + stylesheet failed, even after header strip.
+  let _html = html.replace(/<meta[^>]*http-equiv\s*=\s*["']Content-Security-Policy(-Report-Only)?["'][^>]*>/gi, '');
+  // If page has no Switch workspace link, still return CSP-stripped HTML. Do not early-return before CSP strip.
+  if (!/switch workspace/i.test(_html)) return _html;
+  html = _html;
   let out = html;
   // <a ... href="#" / "/login" / "" / "javascript:..."> Switch workspace </a> -> <a href="https://resiliencesynch.au/login"> Switch workspace </a>
   out = out.replace(/<a([^>]*?)href\s*=\s*["'](#|\/login|\/|javascript:[^"']*)["']([^>]*?)>([^<]*?switch workspace[^<]*?)<\/a>/gi,
@@ -242,7 +248,7 @@ export async function middleware(req, res, next) {
     if (!_isAdminHost(req)) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }
     if (!_hasDashboardKey(req)) { _sendJson(res, { error: 'Forbidden - valid ?key required' }, 403); return; }
     if (_pathOnly === '/sentinel/api/status' && req.method === 'GET') {
-      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.5', time: new Date().toISOString() });
+      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.6', time: new Date().toISOString() });
       return;
     }
     if (_pathOnly === '/sentinel/api/mode' && req.method === 'GET') {
@@ -332,7 +338,7 @@ export async function middleware(req, res, next) {
     headers['x-forwarded-port'] = '443';
     headers['x-forwarded-by'] = 'ResilienceSynch-Sentinel-Lite';
     headers['x-sentinel-mode'] = mode;
-    headers['x-sentinel-version'] = 'lite-1.5';
+    headers['x-sentinel-version'] = 'lite-1.6';
     delete headers['connection'];
     // FIX 1.5: Drop transfer-encoding when forwarding. If browser sent chunked + content-length, forwarding both makes upstream wait for more body and hang until Cloudflare 524.
     // Node will set correct transfer-encoding / content-length for the piped body.
@@ -402,6 +408,9 @@ export async function middleware(req, res, next) {
       upRes.pipe(res);
       // Audit duration async, after response finishes
       res.on('finish', () => {
+        const _isLoginPost = (req.method === 'POST' && (String(pathVal || '').toLowerCase().includes('/login') || String(pathVal || '').toLowerCase().includes('/auth')));
+        // FIX 1.6: Log login POSTs explicitly with status/duration, so we can see if upstream returns 524/504/502 or if Sentinel times out, instead of guessing from Issues tab.
+        if (_isLoginPost) queueAudit({ time: new Date().toISOString(), type: 'LOGIN_POST', method: req.method, path: pathVal, host: reqHost, tenant, status: upRes.statusCode, durationMs: Date.now() - _start });
         queueAudit({ time: new Date().toISOString(), type: 'RESPONSE', method: req.method, path: pathVal, host: reqHost, tenant, status: upRes.statusCode, durationMs: Date.now() - _start });
       });
     });
@@ -428,7 +437,7 @@ export async function middleware(req, res, next) {
 }
 
 export function statusHandler(req, res) {
-  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.5' });
+  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.6' });
 }
 const sentinelProxy = { middleware, statusHandler, isMalicious };
 export default sentinelProxy;
