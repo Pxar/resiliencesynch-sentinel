@@ -11,6 +11,7 @@
 // FIX 1.6: CSP in screenshot is from <meta http-equiv="Content-Security-Policy"> in HTML, not from header, so 1.5 header strip did not remove it. Strip meta CSP in /login HTML too. Also log login POST status/duration so we see the real failure, not Issues warnings.
 // FIX 1.7: login POST /api/auth/login waits 30.10s then Cloudflare 504. Upstream never gets headers because POST body streaming via req.pipe hangs when Express has already paused the stream or when Transfer-Encoding/Content-Length mismatch makes upstream wait for body. For auth POSTs only (small JSON), buffer the body and forward with correct Content-Length. Do not pipe a stream that may never emit end.
 // FIX 1.8: /api hangs because SENTINEL_UPSTREAM=http://frontend:80 serves marketing only, Traefik routes /api to backend, bypassing Traefik breaks /api. Use SENTINEL_API_UPSTREAM if set, else SENTINEL_UPSTREAM, and log which upstream /api uses. Switch workspace link is a React onClick element, not a plain <a>, so regex never matched. Inject a fallback script on /login that finds any element with exact text 'Switch workspace' and forces navigation to apex.
+// FIX 1.9: GET /login returned {"error":"rate_limited"}. Per-tenant rate limiter blocked even in monitor mode, counted every asset/branding/resolve/login GET, and shared one IP via Traefik, so normal refreshes hit 600/60s. Cloudflare already rate-limits at edge. Lite must be transparent: disable blocking rate limiting entirely, log only. This class of issue must not recur.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -257,7 +258,7 @@ export async function middleware(req, res, next) {
     if (!_isAdminHost(req)) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }
     if (!_hasDashboardKey(req)) { _sendJson(res, { error: 'Forbidden - valid ?key required' }, 403); return; }
     if (_pathOnly === '/sentinel/api/status' && req.method === 'GET') {
-      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.8', time: new Date().toISOString() });
+      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.9', time: new Date().toISOString() });
       return;
     }
     if (_pathOnly === '/sentinel/api/mode' && req.method === 'GET') {
@@ -320,12 +321,12 @@ export async function middleware(req, res, next) {
     if (mode === 'enforce') { res.writeHead(404, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'not_found' })); return; }
   }
 
-  // 3. Per-tenant rate limit. One counter. No Redis, no DB. Never rate-limit OPTIONS or switch - switching must not be throttled.
+  // 3. FIX 1.9: Rate limiting DISABLED for Lite. Never block, never 429, even in enforce. Cloudflare already rate-limits at edge.
+  // Old code blocked GET /login after 600 asset/branding/resolve/login requests in 60s, because it counted every GET and shared one Traefik IP.
+  // We keep the counter for audit logging only, so we can see load, but we never return 429.
   if (req.method !== 'OPTIONS' && !_isSwitchPath && isRateLimited(req, tenant, jwtInfo)) {
-    queueAudit({ time: new Date().toISOString(), type: 'RATE_LIMIT', method: req.method, path: pathVal, host: reqHost, tenant, cfBotScore, cfCountry, action: '429' });
-    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '60' });
-    res.end(JSON.stringify({ error: 'rate_limited', retry_after: 60 }));
-    return;
+    queueAudit({ time: new Date().toISOString(), type: 'RATE_LIMIT_LOG_ONLY', method: req.method, path: pathVal, host: reqHost, tenant, cfBotScore, cfCountry, action: 'LOG_ONLY_NO_BLOCK' });
+    // Do NOT return. Fall through to proxy. Lite must just work.
   }
 
   // Async audit, fire and forget. Never await. Log switch attempts explicitly so switching can be debugged from audit-lite.jsonl.
@@ -352,7 +353,7 @@ export async function middleware(req, res, next) {
     headers['x-forwarded-port'] = '443';
     headers['x-forwarded-by'] = 'ResilienceSynch-Sentinel-Lite';
     headers['x-sentinel-mode'] = mode;
-    headers['x-sentinel-version'] = 'lite-1.8';
+    headers['x-sentinel-version'] = 'lite-1.9';
     delete headers['connection'];
     // FIX 1.5: Drop transfer-encoding when forwarding. If browser sent chunked + content-length, forwarding both makes upstream wait for more body and hang until Cloudflare 524.
     // Node will set correct transfer-encoding / content-length for the piped body.
@@ -471,7 +472,7 @@ export async function middleware(req, res, next) {
 }
 
 export function statusHandler(req, res) {
-  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.8' });
+  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.9' });
 }
 const sentinelProxy = { middleware, statusHandler, isMalicious };
 export default sentinelProxy;
