@@ -6,12 +6,14 @@
 // FIX 1.1: /api/v1/ and /api/auth/ are proxied. isSentinelPath must NOT skip them.
 // FIX 1.2: switch endpoints exempt from JWT mismatch, auth cookies get Domain=.resiliencesynch.au, switch never rate-limited.
 // FIX 1.3: login page Switch workspace link rewritten to apex, because the frontend link does nothing on both Sentinel and non-Sentinel workspaces.
+// FIX 1.4: garbled /login was gzip bytes treated as utf8. For /login only, force Accept-Encoding identity upstream so we get plain HTML to rewrite. Defensively gunzip/br-decompress if upstream still returns compressed, then strip Content-Encoding.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPSTREAM = process.env.SENTINEL_UPSTREAM || 'http://frontend:80';
@@ -239,7 +241,7 @@ export async function middleware(req, res, next) {
     if (!_isAdminHost(req)) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }
     if (!_hasDashboardKey(req)) { _sendJson(res, { error: 'Forbidden - valid ?key required' }, 403); return; }
     if (_pathOnly === '/sentinel/api/status' && req.method === 'GET') {
-      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.3', time: new Date().toISOString() });
+      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.4', time: new Date().toISOString() });
       return;
     }
     if (_pathOnly === '/sentinel/api/mode' && req.method === 'GET') {
@@ -329,9 +331,13 @@ export async function middleware(req, res, next) {
     headers['x-forwarded-port'] = '443';
     headers['x-forwarded-by'] = 'ResilienceSynch-Sentinel-Lite';
     headers['x-sentinel-mode'] = mode;
-    headers['x-sentinel-version'] = 'lite-1.3';
+    headers['x-sentinel-version'] = 'lite-1.4';
     delete headers['connection'];
-    // Do NOT force accept-encoding to identity. Keep gzip, pipe it through. Decompressing adds latency.
+    // Keep gzip streaming for everything else. Decompressing adds latency.
+    // EXCEPTION: /login (and /) HTML is buffered in 1.3 to rewrite the Switch link. If we forward gzip there, the buffer is binary gzip bytes, toString('utf8') turns it into weird characters, and the browser shows garbled text like in the screenshot.
+    // So for /login GET only, force identity upstream so we get plain HTML. Defensive decompress below covers an upstream that ignores identity.
+    const _isLoginForEncoding = (req.method === 'GET' && (upstreamUrl.pathname === '/login' || upstreamUrl.pathname === '/login/' || upstreamUrl.pathname === '/'));
+    if (_isLoginForEncoding) headers['accept-encoding'] = 'identity';
     // Do NOT delete content-length. Streaming preserves it.
 
     const upReq = lib.request({
@@ -359,16 +365,25 @@ export async function middleware(req, res, next) {
         upRes.on('data', (c) => chunks.push(c));
         upRes.on('end', () => {
           try {
-            let html = Buffer.concat(chunks).toString('utf8');
+            let raw = Buffer.concat(chunks);
+            // Defensive: if upstream ignored identity and still sent gzip/br/deflate, decompress before treating as text.
+            // Without this, raw gzip bytes become the garbled characters in the screenshot.
+            const _enc = String(upRes.headers['content-encoding'] || '').toLowerCase();
+            if (_enc.includes('br')) { try { raw = zlib.brotliDecompressSync(raw); } catch {} }
+            else if (_enc.includes('gzip')) { try { raw = zlib.gunzipSync(raw); } catch {} }
+            else if (_enc.includes('deflate')) { try { raw = zlib.inflateSync(raw); } catch {} }
+            let html = raw.toString('utf8');
             const rewritten = rewriteLoginSwitchLink(html, reqHost);
             if (rewritten !== html) queueAudit({ time: new Date().toISOString(), type: 'LOGIN_SWITCH_LINK_REWRITTEN', method: req.method, path: pathVal, host: reqHost, tenant });
             const buf = Buffer.from(rewritten, 'utf8');
-            // Fix Content-Length for rewritten HTML, remove chunked encoding hint
+            // We now send plain HTML, so strip Content-Encoding and fix Content-Length. Keep everything else.
+            for (const k of Object.keys(outHeaders)) { if (String(k).toLowerCase() === 'content-encoding') delete outHeaders[k]; }
             delete outHeaders['content-length'];
             outHeaders['content-length'] = String(buf.length);
             res.writeHead(upRes.statusCode, outHeaders);
             res.end(buf);
           } catch {
+            // Fallback: send raw bytes as-is with original encoding headers, do not corrupt them with utf8 conversion.
             res.writeHead(upRes.statusCode, outHeaders);
             res.end(Buffer.concat(chunks));
           }
@@ -396,7 +411,7 @@ export async function middleware(req, res, next) {
 }
 
 export function statusHandler(req, res) {
-  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.3' });
+  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.4' });
 }
 const sentinelProxy = { middleware, statusHandler, isMalicious };
 export default sentinelProxy;
