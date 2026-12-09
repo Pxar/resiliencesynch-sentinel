@@ -9,6 +9,8 @@
 // FIX 1.4: garbled /login was gzip bytes treated as utf8. For /login only, force Accept-Encoding identity upstream so we get plain HTML to rewrite. Defensively gunzip/br-decompress if upstream still returns compressed, then strip Content-Encoding.
 // FIX 1.5: login POST 524. Two causes. (1) Upstream CSP with default-src 'self' blocks stylesheets/scripts when Host is rch but assets are from apex, so DevTools shows CSP blocks + stylesheet failed. Strip CSP for proxied HTML so Sentinel stays transparent. (2) POST body streaming could hang on Expect 100-continue / transfer-encoding mismatch, so Cloudflare waits 100s and returns 524. Fix POST streaming: handle 100-continue, drop transfer-encoding, end correctly, 30s timeout returns 504 not 524.
 // FIX 1.6: CSP in screenshot is from <meta http-equiv="Content-Security-Policy"> in HTML, not from header, so 1.5 header strip did not remove it. Strip meta CSP in /login HTML too. Also log login POST status/duration so we see the real failure, not Issues warnings.
+// FIX 1.7: login POST /api/auth/login waits 30.10s then Cloudflare 504. Upstream never gets headers because POST body streaming via req.pipe hangs when Express has already paused the stream or when Transfer-Encoding/Content-Length mismatch makes upstream wait for body. For auth POSTs only (small JSON), buffer the body and forward with correct Content-Length. Do not pipe a stream that may never emit end.
+// FIX 1.8: /api hangs because SENTINEL_UPSTREAM=http://frontend:80 serves marketing only, Traefik routes /api to backend, bypassing Traefik breaks /api. Use SENTINEL_API_UPSTREAM if set, else SENTINEL_UPSTREAM, and log which upstream /api uses. Switch workspace link is a React onClick element, not a plain <a>, so regex never matched. Inject a fallback script on /login that finds any element with exact text 'Switch workspace' and forces navigation to apex.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +21,7 @@ import zlib from 'node:zlib';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPSTREAM = process.env.SENTINEL_UPSTREAM || 'http://frontend:80';
+const API_UPSTREAM = process.env.SENTINEL_API_UPSTREAM || UPSTREAM;
 const JWT_SECRET = process.env.SENTINEL_JWT_SECRET || process.env.JWT_SECRET || '';
 const MODE_FILE = '/app/data/mode.json';
 
@@ -101,6 +104,12 @@ function rewriteLoginSwitchLink(html, reqHost) {
   // Any element with data-action="switch-workspace" or id="switch-workspace" that is not a link -> wrap its href if it has one, else add onclick navigation
   // Fallback: if the link still points to same workspace, force apex
   out = out.replace(/href="https:\/\/[^"']+\.resiliencesynch\.au\/login"/gi, 'href="https://resiliencesynch.au/login"');
+  // FIX 1.8: Switch is a React onClick element, not a plain <a>. Regex never matches it, so it still does nothing.
+  // Inject a small script that finds ANY element whose exact text is 'Switch workspace' and forces navigation to apex on click, in capture phase so it beats the dead React handler.
+  // CSP is stripped for /login, so this inline script runs.
+  const _switchScript = `<script>(function(){function fix(){try{document.querySelectorAll('*').forEach(function(el){if(el.children && el.children.length>0) return; if(!el.textContent) return; if(el.textContent.trim()!=='Switch workspace') return; el.style.cursor='pointer'; el.addEventListener('click',function(e){e.preventDefault(); e.stopPropagation(); window.location.href='https://resiliencesynch.au/login';},true);});}catch(e){}} if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',fix);}else{fix();} setTimeout(fix,500); setTimeout(fix,2000);})();</script>`;
+  if (out.includes('</body>')) out = out.replace('</body>', _switchScript + '</body>');
+  else out = out + _switchScript;
   return out;
 }
 function rewriteSetCookie(setCookie, reqHost) {
@@ -248,7 +257,7 @@ export async function middleware(req, res, next) {
     if (!_isAdminHost(req)) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }
     if (!_hasDashboardKey(req)) { _sendJson(res, { error: 'Forbidden - valid ?key required' }, 403); return; }
     if (_pathOnly === '/sentinel/api/status' && req.method === 'GET') {
-      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.6', time: new Date().toISOString() });
+      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.8', time: new Date().toISOString() });
       return;
     }
     if (_pathOnly === '/sentinel/api/mode' && req.method === 'GET') {
@@ -325,7 +334,12 @@ export async function middleware(req, res, next) {
 
   // ---- Streaming proxy: no buffering, no fetch, Host is settable via http.request ----
   try {
-    const target = new URL(UPSTREAM);
+    // FIX 1.8: Route /api/* to API_UPSTREAM (backend) if set, else to UPSTREAM. Marketing and login page go to UPSTREAM (frontend).
+    // If API_UPSTREAM is not set and UPSTREAM is http://frontend:80, /api will hang because frontend does not serve /api. Set SENTINEL_API_UPSTREAM or set SENTINEL_UPSTREAM to https://origin.resiliencesynch.au so Traefik routes /api correctly.
+    const _isApi = String(req.url || '').split('?')[0].toLowerCase().startsWith('/api/');
+    const _effectiveUpstream = _isApi ? API_UPSTREAM : UPSTREAM;
+    if (_isApi && _effectiveUpstream !== UPSTREAM) queueAudit({ time: new Date().toISOString(), type: 'API_UPSTREAM', method: req.method, path: pathVal, host: reqHost, upstream: _effectiveUpstream });
+    const target = new URL(_effectiveUpstream);
     const upstreamUrl = new URL(req.url, target.origin + target.pathname.replace(/\/$/, '') + '/');
     // Preserve query exactly: new URL above already includes it via req.url
     const isHttps = upstreamUrl.protocol === 'https:';
@@ -338,7 +352,7 @@ export async function middleware(req, res, next) {
     headers['x-forwarded-port'] = '443';
     headers['x-forwarded-by'] = 'ResilienceSynch-Sentinel-Lite';
     headers['x-sentinel-mode'] = mode;
-    headers['x-sentinel-version'] = 'lite-1.6';
+    headers['x-sentinel-version'] = 'lite-1.8';
     delete headers['connection'];
     // FIX 1.5: Drop transfer-encoding when forwarding. If browser sent chunked + content-length, forwarding both makes upstream wait for more body and hang until Cloudflare 524.
     // Node will set correct transfer-encoding / content-length for the piped body.
@@ -420,14 +434,34 @@ export async function middleware(req, res, next) {
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'upstream_unreachable', detail: String(e.message || e) })); }
       else { try { res.end(); } catch {} }
     });
-    // FIX 1.5: Robust POST body streaming.
-    // If client sent Expect: 100-continue, send 100 now or client will wait and the POST will hang until 524.
+    // FIX 1.7: Auth POSTs must not hang on pipe.
+    // If client sent Expect: 100-continue, send 100 now or client will wait and the POST will hang until 504.
     if (String(req.headers['expect'] || '').toLowerCase() === '100-continue') { try { res.writeContinue(); } catch {} }
+    const _isAuthPost = (req.method === 'POST' && (String(pathVal || '').toLowerCase().includes('/api/auth') || String(pathVal || '').toLowerCase().includes('/api/v1/auth') || String(pathVal || '').toLowerCase().includes('/auth/login')));
     // GET/HEAD/OPTIONS have no body: end immediately, do not pipe (piping a GET that never ends hangs the upstream).
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') { try { upReq.end(); } catch {} }
-    else {
+    else if (_isAuthPost) {
+      // Buffer small auth JSON body, then forward with exact Content-Length. This is the only reliable way for login:
+      // streaming via req.pipe can hang if Express paused the stream or if Transfer-Encoding/Content-Length mismatch makes upstream wait forever for body.
+      // Login body is <2KB, buffering adds <1ms and cannot hang on backpressure.
+      const _chunks = [];
+      let _len = 0;
+      req.on('data', (c) => { _chunks.push(c); _len += c.length; if (_len > 100000) { try { upReq.destroy(); } catch {} } });
+      req.on('end', () => {
+        try {
+          const _body = Buffer.concat(_chunks);
+          // Fix Content-Length to exact buffered length, remove stale Transfer-Encoding. Upstream will not wait for more body.
+          try { upReq.setHeader('content-length', String(_body.length)); } catch {}
+          try { upReq.removeHeader('transfer-encoding'); } catch {}
+          upReq.end(_body);
+        } catch { try { upReq.end(); } catch {} }
+      });
       req.on('error', () => { try { upReq.destroy(); } catch {} });
-      // Stream request body straight through. No buffering, no JSON re-encode.
+      // If req already ended (Express consumed it), end immediately, do not wait for 'end' that will never fire.
+      if (req.readableEnded) { try { upReq.end(Buffer.concat(_chunks)); } catch {} }
+    } else {
+      req.on('error', () => { try { upReq.destroy(); } catch {} });
+      // Stream other POST bodies straight through. No buffering, no JSON re-encode.
       req.pipe(upReq);
     }
   } catch (e) {
@@ -437,7 +471,7 @@ export async function middleware(req, res, next) {
 }
 
 export function statusHandler(req, res) {
-  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.6' });
+  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.8' });
 }
 const sentinelProxy = { middleware, statusHandler, isMalicious };
 export default sentinelProxy;
