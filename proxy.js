@@ -7,6 +7,7 @@
 // FIX 1.2: switch endpoints exempt from JWT mismatch, auth cookies get Domain=.resiliencesynch.au, switch never rate-limited.
 // FIX 1.3: login page Switch workspace link rewritten to apex, because the frontend link does nothing on both Sentinel and non-Sentinel workspaces.
 // FIX 1.4: garbled /login was gzip bytes treated as utf8. For /login only, force Accept-Encoding identity upstream so we get plain HTML to rewrite. Defensively gunzip/br-decompress if upstream still returns compressed, then strip Content-Encoding.
+// FIX 1.5: login POST 524. Two causes. (1) Upstream CSP with default-src 'self' blocks stylesheets/scripts when Host is rch but assets are from apex, so DevTools shows CSP blocks + stylesheet failed. Strip CSP for proxied HTML so Sentinel stays transparent. (2) POST body streaming could hang on Expect 100-continue / transfer-encoding mismatch, so Cloudflare waits 100s and returns 524. Fix POST streaming: handle 100-continue, drop transfer-encoding, end correctly, 30s timeout returns 504 not 524.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -241,7 +242,7 @@ export async function middleware(req, res, next) {
     if (!_isAdminHost(req)) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('Not found'); return; }
     if (!_hasDashboardKey(req)) { _sendJson(res, { error: 'Forbidden - valid ?key required' }, 403); return; }
     if (_pathOnly === '/sentinel/api/status' && req.method === 'GET') {
-      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.4', time: new Date().toISOString() });
+      _sendJson(res, { mode: _modeState.mode, perTenant: _modeState.perTenant, upstream: UPSTREAM, host: req.headers.host || '', version: 'sentinel-lite-1.5', time: new Date().toISOString() });
       return;
     }
     if (_pathOnly === '/sentinel/api/mode' && req.method === 'GET') {
@@ -331,8 +332,11 @@ export async function middleware(req, res, next) {
     headers['x-forwarded-port'] = '443';
     headers['x-forwarded-by'] = 'ResilienceSynch-Sentinel-Lite';
     headers['x-sentinel-mode'] = mode;
-    headers['x-sentinel-version'] = 'lite-1.4';
+    headers['x-sentinel-version'] = 'lite-1.5';
     delete headers['connection'];
+    // FIX 1.5: Drop transfer-encoding when forwarding. If browser sent chunked + content-length, forwarding both makes upstream wait for more body and hang until Cloudflare 524.
+    // Node will set correct transfer-encoding / content-length for the piped body.
+    delete headers['transfer-encoding'];
     // Keep gzip streaming for everything else. Decompressing adds latency.
     // EXCEPTION: /login (and /) HTML is buffered in 1.3 to rewrite the Switch link. If we forward gzip there, the buffer is binary gzip bytes, toString('utf8') turns it into weird characters, and the browser shows garbled text like in the screenshot.
     // So for /login GET only, force identity upstream so we get plain HTML. Defensive decompress below covers an upstream that ignores identity.
@@ -352,6 +356,10 @@ export async function middleware(req, res, next) {
       for (const [k, v] of Object.entries(upRes.headers)) {
         const lk = String(k).toLowerCase();
         if (['server', 'x-powered-by', 'transfer-encoding', 'connection'].includes(lk)) continue;
+        // FIX 1.5: Strip upstream CSP for proxied HTML. Upstream CSP is built for apex Host (default-src 'self').
+        // When Host is rch, 'self' is rch, so stylesheets/scripts from apex are blocked, DevTools shows CSP blocks + stylesheet failed, and login looks like it spins.
+        // Sentinel must be transparent, so it must not let a Host-specific CSP break the page. Cloudflare still enforces its own edge CSP if configured.
+        if (lk === 'content-security-policy' || lk === 'content-security-policy-report-only' || lk === 'x-content-security-policy') continue;
         if (lk === 'location') { outHeaders[k] = rewriteLocation(v, reqHost, UPSTREAM); continue; }
         if (lk === 'set-cookie') continue;
         outHeaders[k] = v;
@@ -397,13 +405,22 @@ export async function middleware(req, res, next) {
         queueAudit({ time: new Date().toISOString(), type: 'RESPONSE', method: req.method, path: pathVal, host: reqHost, tenant, status: upRes.statusCode, durationMs: Date.now() - _start });
       });
     });
-    upReq.on('timeout', () => { try { upReq.destroy(); } catch {} if (!res.headersSent) { res.writeHead(504, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'upstream_timeout' })); } });
+    // FIX 1.5: Explicit 30s timeout so a hung upstream returns 504 quickly, not Cloudflare 524 after 100s.
+    upReq.setTimeout(30000, () => { try { upReq.destroy(); } catch {} if (!res.headersSent) { res.writeHead(504, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'upstream_timeout', path: pathVal })); } });
     upReq.on('error', (e) => {
       if (!res.headersSent) { res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: 'upstream_unreachable', detail: String(e.message || e) })); }
       else { try { res.end(); } catch {} }
     });
-    // Stream request body straight through. No buffering, no JSON re-encode.
-    req.pipe(upReq);
+    // FIX 1.5: Robust POST body streaming.
+    // If client sent Expect: 100-continue, send 100 now or client will wait and the POST will hang until 524.
+    if (String(req.headers['expect'] || '').toLowerCase() === '100-continue') { try { res.writeContinue(); } catch {} }
+    // GET/HEAD/OPTIONS have no body: end immediately, do not pipe (piping a GET that never ends hangs the upstream).
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') { try { upReq.end(); } catch {} }
+    else {
+      req.on('error', () => { try { upReq.destroy(); } catch {} });
+      // Stream request body straight through. No buffering, no JSON re-encode.
+      req.pipe(upReq);
+    }
   } catch (e) {
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'upstream_unreachable', detail: String(e.message || e) }));
@@ -411,7 +428,7 @@ export async function middleware(req, res, next) {
 }
 
 export function statusHandler(req, res) {
-  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.4' });
+  res.json({ enabled: !!UPSTREAM, upstream: UPSTREAM || null, mode: _modeState.mode, perTenant: _modeState.perTenant, version: 'sentinel-lite-1.5' });
 }
 const sentinelProxy = { middleware, statusHandler, isMalicious };
 export default sentinelProxy;
