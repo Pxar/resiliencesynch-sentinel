@@ -1,25 +1,21 @@
-# Sentinel 3.0 - LOCKED STABLE BUILD v16
-Version: 3.0 v16 (Locked Stable + Live Attacker Modal + Space Grotesk)
+# Sentinel 3.0 - LOCKED STABLE BUILD v16.1 (Hang Fix)
+Version: 3.0 v16.1 (Locked Stable + Attacker Modal Hang Fix)
 Locked: 2026-12-12 - Do not change stable files without a new versioned fix.
+## v16.1 - Root cause of hang (from screenshot 04:48:07 stuck at 8/9)
+- Server did attacker probes SEQUENTIALLY: 8 probes x up to 10s timeout each = up to 80s if target slow (RCH login spins / 429). Modal looked hung.
+- Modal expected 9 probes, server returned 8. Progress showed 8/9 and never reached 9/9 until server returned.
+- Client had NO timeout, NO elapsed timer, NO abort on Close. If server slow, modal hung forever.
+## v16.1 FIX - Must not regress
+- Server: probes run in PARALLEL via Promise.all, hard 15s overall timeout. Worst case 15s, typical 1-3s.
+- Server: 9th probe added - Latency (home response ms) - matches modal 9 dots exactly.
+- Server: each probe records ms, returns elapsed_ms, verdict.
+- Client: progress is (i+1)/9, not i/9 - reaches 9/9 after animation.
+- Client: 25s client timeout - shows TIMEOUT message + Re-run, never hangs. Elapsed timer updates every 1s while waiting.
+- Client: Close aborts fetch + clears timer. Re-run works after timeout.
 ## Verified working (must not regress)
-- /api/status ok:true, dataDir /app/data, volume sentinel3_data:/app/data
-- Express fix, package.json, Dockerfile npm install
-- Re-scan REPLACES findings per target, Clear history works
-- Scanner 1.1 ignores SPA HTML fallback
-- ASCII-only dashboard, radar labels outside shape, pie legend swatches matching slices
-- Targets saved, scroll, per-target PDF, Board PDF, Attacker PDF - all Space Grotesk
-- Virtual patches + Fix PRs approval-gated, no Phase labels in UI
-- Early Warning health every 60s, anomaly per session, honeypot, graceful degradation, latency <5min, board reporting
-- Attacker sim LIVE: real HTTP probes via /api/attacker-sim
-- Auto-scan LIVE: every 6h when enabled, last/next/scans_run tracked
-## v16 - Live Attacker Modal
-- Run live attacker test opens modal overlay (not inline text)
-- Modal shows: target, live probing radar (sweep + dots), live log with timestamps, progress bar, phase text
-- Dots: Grey waiting, Blue pulsing probing, Green safe, Red exposed. Numbered 1-9 mapping to probe list.
-- On complete: verdict PASS / WARNING, per-probe results, Re-run, Export Attacker PDF, Close
-- Progress animation is UI only - results are real server responses from /api/attacker-sim
+- All v16 features: pie legend swatches, live attacker modal, Space Grotesk, no Phase labels, virtual patches, Fix PRs, Early Warning, anomaly, honeypot, degradation, latency, board, auto-scan live 6h
 ## Do not
 - Do not add non-ASCII, do not create workspace sentinel3, do not delete frontend wildcard
 - Do not auto-merge without approval, do not block whole tenant for one session
-- Do not fake live results - label test data as TEST
+- Do not fake live results
 
