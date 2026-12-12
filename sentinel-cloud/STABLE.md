@@ -1,26 +1,24 @@
-# Sentinel Cloud v17.2 - LOCKED STABLE - Real Stripe Checkout
-Version: Sentinel Cloud v17.2 (Locked Stable + Real Stripe Checkout)
+# Sentinel Cloud v17.2.1 - LOCKED STABLE - Webhook + Dashboard Code-Leak Fix
+Version: Sentinel Cloud v17.2.1 (Locked Stable + Real Stripe Checkout + Webhook Fix)
 Locked: 2026-12-12 - Do not change stable files without a new versioned fix.
-## What v17.2 adds (additive on v17 + v17.1 compose fix)
-- Real Stripe Checkout, self-serve, no manual key handoff.
-- Plans: Starter $29/mo 1 target, Pro $99/mo 10 targets, Enterprise $299/mo unlimited. Defaults via SENTINEL_PRICE_*_CENTS, or Stripe Price IDs via STRIPE_PRICE_STARTER / PRO / ENTERPRISE.
-- Endpoints: GET /api/billing/plans (public), GET /api/billing (key), POST /api/billing/checkout (public, email+plan -> Checkout URL), GET /api/billing/session?session_id= (verifies payment, returns workspaceKey once), POST /api/billing/webhook (raw body, HMAC verify if STRIPE_WEBHOOK_SECRET set).
-- After payment: billing.json stores plan=status active, email, stripeCustomerId, stripeSubscriptionId, workspaceKey sk_live_ + random 24 bytes. Portal shows key once with Copy + Use this key.
-- Target limit enforced: POST /api/targets returns 402 if over plan limit. Starter 1, Pro 10, Enterprise 999.
-- Webhook: checkout.session.completed -> active + key, subscription.updated -> status, subscription.deleted -> cancelled.
-- Stripe via direct https to api.stripe.com, NO new npm dep. No SDK version drift. Timeout 10s. Errors returned as Stripe 4xx message.
-- Portal works without Stripe: if STRIPE_SECRET_KEY empty, Checkout disabled, plans shown, billing status says Stripe not configured. No crash.
-## Lessons learnt (do not regress)
-- ASCII only, node --check on all JS, no missing modules, Dockerfile + compose both present.
-- /api/status + /healthz + /api/billing/plans are PUBLIC (new users have no key yet). All other /api/* require key except checkout/session/webhook which are public by design.
-- Webhook uses express.raw - must stay BEFORE json parsing for that route. Do not move it after global json.
-- Never expose full workspaceKey in /api/billing - only hint last 4. Full key only via /api/billing/session after paid verification.
-- Never auto-merge, never block whole tenant, monitor-first, approval-gated. Same guardrails as v17.
-## Coolify env for v17.2
-- Required: SENTINEL_CLOUD_SECRET (admin key, existing)
-- For Checkout: STRIPE_SECRET_KEY (sk_live_... or sk_test_... for test), STRIPE_WEBHOOK_SECRET (whsec_... optional but recommended)
-- Optional prices: SENTINEL_PRICE_STARTER_CENTS / PRO / ENTERPRISE, or STRIPE_PRICE_STARTER / PRO / ENTERPRISE (Price IDs from Stripe Dashboard)
-- Stripe Dashboard: Create webhook -> https://sentinel.resiliencesynch.au/api/billing/webhook -> events checkout.session.completed, customer.subscription.updated, customer.subscription.deleted
+## What v17.2.1 fixes (v17.2 bugs, additive, no feature removal)
+BUG 1 - GET /api/billing/webhook showed Cannot GET:
+- Cause: webhook was POST-only. Visiting it in a browser is GET, so Express returned Cannot GET. That is normal for POST-only, but looks broken.
+- Fix: Added GET /api/billing/webhook that returns JSON { ok:true, webhook:'POST-only', message:'Stripe POSTs here', events:[...] }. POST still does the real work. Test GET in browser should now show JSON, not Cannot GET. Do NOT expect GET to create a payment - Stripe always POSTs.
+BUG 2 - After Monitoring section, rest of page showed raw code:
+- Cause: v17.2 dashboard build injected a new <script>...</script> tag by replacing EVERY </body> in the file, including the 3 </body> inside PDF-export template strings (w.document.write(`... </body></html>`)). The injected </script> was UNESCAPED, so the browser closed the main <script> early and rendered all remaining JS as text. Screenshots show code from runPhase3Sim through exportAttackerPDF leaking as text.
+- Fix: Removed all 4 injected <script> tags. Billing init now runs INSIDE the main script as loadBilling(); handleCheckoutReturn(); before its single closing </script>. No new script tag. Template strings keep escaped <\/script> only.
+- Regression test for every future build: dashboard must have exactly 1 unescaped </script> (the main close) and 3 escaped <\/script> (PDF strings). If count is not 1 / 3, DO NOT SHIP.
+BUG 3 (hidden, found while fixing 1) - Webhook signature would fail:
+- Cause: Global express.json() ran before webhook, so req.body was already a parsed object. req.body.toString() gave [object Object], not raw JSON, so HMAC verify could never match when STRIPE_WEBHOOK_SECRET set.
+- Fix: Global json now uses verify: (req,res,buf)=>{ req.rawBody = buf; }. Webhook uses req.rawBody first, Buffer second, JSON.stringify fallback last. Signature now verifies against the exact bytes Stripe sent.
+## What v17.2 still does (unchanged)
+- Real Stripe Checkout, Starter $29 / Pro $99 / Enterprise $299, via STRIPE_PRICE_* or SENTINEL_PRICE_*_CENTS, direct https to api.stripe.com, no new npm dep.
+- POST /api/billing/checkout, GET /api/billing/session (returns workspaceKey once), POST /api/billing/webhook, GET /api/billing/plans, GET /api/billing.
+- Target limit 402 enforced. Portal works without Stripe.
+## Coolify env for v17.2.1
+- Keep: SENTINEL_CLOUD_SECRET, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
+- Stripe Dashboard webhook: POST https://sentinel.resiliencesynch.au/api/billing/webhook, events checkout.session.completed, customer.subscription.updated, customer.subscription.deleted
 ## Do not
-- Do not paste Stripe secret or workspace key in chat. Do not deploy into Lite. Do not delete wildcard.
+- Do not paste Stripe secret or workspace key in chat. Do not deploy into Lite. Do not delete wildcard. Do not use .replace('</body>') on a file that contains template strings - it hits every occurrence.
 
