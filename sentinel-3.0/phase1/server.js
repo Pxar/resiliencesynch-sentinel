@@ -56,7 +56,7 @@ function analyzeTelemetry(events){
   }
   return anomalies;
 }
-app.get('/api/status', (req,res)=>{ res.json({ ok:true, version:'3.0 v15 (Locked Stable + Live Attacker Sim + Live Auto-scan + Space Grotesk + Clean Labels)', mode: process.env.SENTINEL_MODE || 'monitor', dataDir: DATA }); });
+app.get('/api/status', (req,res)=>{ res.json({ ok:true, version:'3.0 v16 (Locked Stable + Live Attacker Modal + Space Grotesk)', mode: process.env.SENTINEL_MODE || 'monitor', dataDir: DATA }); });
 app.get('/api/findings', requireKey, (req,res)=>{ const f=read(FINDINGS,[]); res.json({ findings: f, risk: riskFrom(f), counts:{ Critical: f.filter(x=>x.severity==='Critical').length, High: f.filter(x=>x.severity==='High').length, Medium: f.filter(x=>x.severity==='Medium').length, Low: f.filter(x=>x.severity==='Low').length, Info: f.filter(x=>x.severity==='Info').length, total: f.length } }); });
 app.get('/api/history', requireKey, (req,res)=>{ res.json({ history: read(HISTORY,[]) }); });
 app.delete('/api/findings', requireKey, (req,res)=>{ write(FINDINGS,[]); write(HISTORY,[]); res.json({ ok:true, cleared:true }); });
