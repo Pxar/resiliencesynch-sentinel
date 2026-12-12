@@ -1,4 +1,4 @@
-// Sentinel Cloud v17 - LOCKED STABLE - AI-powered 24/7 Security Platform
+// Sentinel Cloud v17.2 - LOCKED STABLE - Real Stripe Checkout - AI-powered 24/7 Security Platform
 // Based on Sentinel 3.0 v16.2 LOCKED STABLE + Cloud hardening. Lessons learnt applied - see STABLE.md.
 // Audit 2026-12-12: Prior Phase 3 had targets/PDF/auto-scan only. This build ADDS the missing spec:
 // Behavioural anomaly, Deception honeypot, Graceful degradation, Decision Latency, Board reporting, Early Warning.
@@ -6,6 +6,9 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const https = require('https');
+const qs = require('querystring');
 const { scanAll, fetchOnce, isHtml, isRealEnv, isRealGitHead } = require('./lib/scanner');
 const phase2 = require('./lib/phase2');
 const app = express();
@@ -17,6 +20,7 @@ const F = (n) => path.join(DATA, n);
 const FINDINGS = F('findings.json'); const HISTORY = F('history.json'); const PATCHES = F('patches.json'); const PRS = F('prs.json');
 const TARGETS_F = F('targets.json'); const AUTOSCAN_F = F('autoscan.json');
 const HEALTH_F = F('health.json'); const ANOM_F = F('anomalies.json'); const HONEY_F = F('honeypot.json'); const DEG_F = F('degradation.json'); const LAT_F = F('latency.json'); const BOARD_F = F('board.json');
+const BILLING_F = F('billing.json');
 const DEFAULT_TARGETS = ['https://rch.resiliencesynch.au','https://resiliencesynch.au','https://sentinel-test.resiliencesynch.au','https://yarravalleyinstitute.au','https://shoppingmate.app'];
 function read(p, d){ try{ return JSON.parse(fs.readFileSync(p,'utf8')); }catch{ return d; } }
 function write(p, v){ fs.writeFileSync(p, JSON.stringify(v, null, 2)); }
@@ -24,6 +28,42 @@ function requireKey(req,res,next){ const key = req.query.key || req.headers['x-s
 function severityWeight(s){ return { Critical: 40, High: 25, Medium: 10, Low: 3, Info: 0 }[s] || 0; }
 function riskFrom(findings){ let r=0; for(const f of findings) r+=severityWeight(f.severity); return Math.min(100,r); }
 function nowISO(){ return new Date().toISOString(); }
+// --- v17.2 Stripe Checkout (no SDK - direct Stripe API via https, zero extra deps) ---
+const PLANS = {
+  starter: { id: 'starter', name: 'Starter', price_cents: parseInt(process.env.SENTINEL_PRICE_STARTER_CENTS || '2900', 10), targets: 1, blurb: '1 target - Scan + Attacker Test + Board PDF' },
+  pro: { id: 'pro', name: 'Pro', price_cents: parseInt(process.env.SENTINEL_PRICE_PRO_CENTS || '9900', 10), targets: 10, blurb: '10 targets - Auto-scan 6h + Early Warning + Virtual Patches' },
+  enterprise: { id: 'enterprise', name: 'Enterprise', price_cents: parseInt(process.env.SENTINEL_PRICE_ENTERPRISE_CENTS || '29900', 10), targets: 999, blurb: 'Unlimited - Anomaly + Honeypot + Degradation + SSO (v18)' }
+};
+function getBilling(){ const b = read(BILLING_F, null); if(b) return b; return { plan: process.env.SENTINEL_CLOUD_PLAN || 'starter', status: 'trial', email: '', stripeCustomerId: '', stripeSubscriptionId: '', workspaceKey: '', checkoutSessionId: '', updated_at: nowISO() }; }
+function saveBilling(b){ b.updated_at = nowISO(); write(BILLING_F, b); return b; }
+function ensureWorkspaceKey(b){ if(!b.workspaceKey){ b.workspaceKey = 'sk_live_' + crypto.randomBytes(24).toString('hex'); saveBilling(b); } return b.workspaceKey; }
+function stripeConfigured(){ return !!process.env.STRIPE_SECRET_KEY; }
+function stripeCall(method, apiPath, formObj){
+  return new Promise((resolve, reject)=>{
+    try{
+      const body = qs.stringify(formObj || {});
+      const req = https.request({ hostname: 'api.stripe.com', path: apiPath, method: method, headers: { 'Authorization': 'Bearer ' + process.env.STRIPE_SECRET_KEY, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) }, timeout: 10000 }, (res)=>{
+        let data=''; res.on('data', c=>{ data+=c; }); res.on('end', ()=>{ try{ const j = JSON.parse(data); if(res.statusCode >= 400) return reject(new Error('Stripe ' + res.statusCode + ': ' + (j.error && j.error.message ? j.error.message : data.slice(0,300)))); resolve(j); }catch(e){ reject(new Error('Stripe non-JSON: ' + data.slice(0,300))); } });
+      });
+      req.on('timeout', ()=>{ req.destroy(); reject(new Error('Stripe timeout 10s')); });
+      req.on('error', (e)=> reject(e));
+      req.write(body); req.end();
+    }catch(e){ reject(e); }
+  });
+}
+function verifyStripeWebhook(rawBody, sigHeader){
+  const secret = process.env.STRIPE_WEBHOOK_SECRET || '';
+  if(!secret) return { ok: true, unverified: true };
+  if(!sigHeader) return { ok: false, error: 'Missing stripe-signature' };
+  try{
+    const parts = {}; sigHeader.split(',').forEach(p=>{ const kv = p.split('='); if(kv.length===2) parts[kv[0]] = kv[1]; });
+    const t = parts.t; const v1 = parts.v1; if(!t || !v1) return { ok: false, error: 'Bad signature format' };
+    const expected = crypto.createHmac('sha256', secret).update(t + '.' + rawBody, 'utf8').digest('hex');
+    if(!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(v1))) return { ok: false, error: 'Signature mismatch' };
+    return { ok: true };
+  }catch(e){ return { ok: false, error: String(e) }; }
+}
+
 async function doScan(targets){
   const norm=[...new Set(targets.map(t=>String(t).trim().replace(/\/$/,'')))];
   const t0=Date.now();
@@ -58,13 +98,18 @@ function analyzeTelemetry(events){
   return anomalies;
 }
 app.get('/healthz', (req,res)=>{ res.json({ ok:true, service:'sentinel-cloud', version:'Cloud v17' }); });
-app.get('/api/status', (req,res)=>{ res.json({ ok:true, version:'Sentinel Cloud v17 (Locked Stable + Cloud Hardening)', mode: process.env.SENTINEL_MODE || 'monitor', dataDir: DATA, cloud:true, port: process.env.PORT || 8082, stripeConfigured: !!process.env.STRIPE_SECRET_KEY }); });
-app.get('/api/billing', requireKey, (req,res)=>{ res.json({ plan: process.env.SENTINEL_CLOUD_PLAN || 'starter', stripeConfigured: !!process.env.STRIPE_SECRET_KEY, note: process.env.STRIPE_SECRET_KEY ? 'Stripe configured - Checkout ready (v17.1 enables live Checkout)' : 'Stripe not configured - set STRIPE_SECRET_KEY in Coolify to enable billing. Portal works without it.' }); });
+app.get('/api/status', (req,res)=>{ res.json({ ok:true, version:'Sentinel Cloud v17.2 (Locked Stable + Real Stripe Checkout)', mode: process.env.SENTINEL_MODE || 'monitor', dataDir: DATA, cloud:true, port: process.env.PORT || 8082, stripeConfigured: !!process.env.STRIPE_SECRET_KEY }); });
+// v17.2 Billing - public plans + checkout + session + webhook. No manual key handoff.
+app.get('/api/billing/plans', (req,res)=>{ res.json({ stripeConfigured: stripeConfigured(), plans: Object.values(PLANS).map(p=>({ id: p.id, name: p.name, price_cents: p.price_cents, targets: p.targets, blurb: p.blurb })) }); });
+app.get('/api/billing', requireKey, (req,res)=>{ const b = getBilling(); const targets = read(TARGETS_F, DEFAULT_TARGETS); res.json({ plan: b.plan, status: b.status, email: b.email, stripeConfigured: stripeConfigured(), checkoutEnabled: stripeConfigured(), targetLimit: (PLANS[b.plan] || PLANS.starter).targets, targetsUsed: targets.length, workspaceKeyHint: b.workspaceKey ? '...' + b.workspaceKey.slice(-4) : '', note: stripeConfigured() ? 'Stripe configured - Checkout live' : 'Stripe not configured - set STRIPE_SECRET_KEY in Coolify to enable Checkout. Portal works without it.' }); });
+app.post('/api/billing/checkout', async (req,res)=>{ try{ const planId = String(req.body.plan || 'pro').toLowerCase(); const email = String(req.body.email || '').trim(); const plan = PLANS[planId]; if(!plan) return res.status(400).json({ error: 'Unknown plan. Use starter, pro, or enterprise.' }); if(!email || !email.includes('@')) return res.status(400).json({ error: 'Valid email required for Checkout.' }); if(!stripeConfigured()) return res.status(503).json({ error: 'Stripe not configured - set STRIPE_SECRET_KEY in Coolify, then retry.' }); const origin = (req.headers.origin || (req.protocol + '://' + req.get('host')) || 'https://sentinel.resiliencesynch.au').replace(/\/$/,''); const priceEnv = { starter: process.env.STRIPE_PRICE_STARTER, pro: process.env.STRIPE_PRICE_PRO, enterprise: process.env.STRIPE_PRICE_ENTERPRISE }[planId]; const form = { mode: 'subscription', 'success_url': origin + '/?checkout=success&session_id={CHECKOUT_SESSION_ID}', 'cancel_url': origin + '/?checkout=cancelled', 'customer_email': email, 'metadata[plan]': planId, 'metadata[email]': email }; if(priceEnv){ form['line_items[0][price]'] = priceEnv; form['line_items[0][quantity]'] = '1'; } else { form['line_items[0][price_data][currency]'] = 'usd'; form['line_items[0][price_data][unit_amount]'] = String(plan.price_cents); form['line_items[0][price_data][recurring][interval]'] = 'month'; form['line_items[0][price_data][product_data][name]'] = 'Sentinel Cloud ' + plan.name; form['line_items[0][quantity]'] = '1'; } const session = await stripeCall('POST', '/v1/checkout/sessions', form); const b = getBilling(); b.checkoutSessionId = session.id; b.email = email; b.plan = planId; saveBilling(b); res.json({ ok: true, url: session.url, session_id: session.id }); }catch(e){ res.status(500).json({ error: String(e) }); } });
+app.get('/api/billing/session', async (req,res)=>{ try{ const sid = String(req.query.session_id || ''); if(!sid) return res.status(400).json({ error: 'session_id required' }); if(!stripeConfigured()) return res.status(503).json({ error: 'Stripe not configured' }); const session = await stripeCall('GET', '/v1/checkout/sessions/' + encodeURIComponent(sid), {}); const planId = (session.metadata && session.metadata.plan) || getBilling().plan || 'pro'; const paid = session.payment_status === 'paid' || session.status === 'complete'; const b = getBilling(); if(paid){ b.plan = PLANS[planId] ? planId : b.plan; b.status = 'active'; b.email = (session.customer_details && session.customer_details.email) || session.customer_email || b.email; b.stripeCustomerId = typeof session.customer === 'string' ? session.customer : (b.stripeCustomerId || ''); b.stripeSubscriptionId = typeof session.subscription === 'string' ? session.subscription : (b.stripeSubscriptionId || ''); const key = ensureWorkspaceKey(b); saveBilling(b); return res.json({ ok: true, paid: true, plan: b.plan, status: 'active', email: b.email, workspaceKey: key, note: 'Save this key. It is shown once here - use it as SENTINEL_CLOUD_SECRET for your workspace.' }); } return res.json({ ok: true, paid: false, payment_status: session.payment_status, status: session.status }); }catch(e){ res.status(500).json({ error: String(e) }); } });
+app.post('/api/billing/webhook', express.raw({ type: 'application/json' }), (req,res)=>{ try{ const raw = req.body.toString('utf8'); const sig = req.headers['stripe-signature'] || ''; const v = verifyStripeWebhook(raw, sig); if(!v.ok) return res.status(400).json({ error: v.error }); let event; try{ event = JSON.parse(raw); }catch(e){ return res.status(400).json({ error: 'Invalid JSON' }); } const b = getBilling(); if(event.type === 'checkout.session.completed'){ const s = event.data.object; const planId = (s.metadata && s.metadata.plan) || b.plan; if(PLANS[planId]) b.plan = planId; b.status = 'active'; b.email = (s.customer_details && s.customer_details.email) || s.customer_email || b.email; if(typeof s.customer === 'string') b.stripeCustomerId = s.customer; if(typeof s.subscription === 'string') b.stripeSubscriptionId = s.subscription; ensureWorkspaceKey(b); saveBilling(b); } else if(event.type === 'customer.subscription.updated'){ const sub = event.data.object; if(sub.status) b.status = sub.status; saveBilling(b); } else if(event.type === 'customer.subscription.deleted'){ b.status = 'cancelled'; saveBilling(b); } res.json({ received: true, type: event.type }); }catch(e){ res.status(500).json({ error: String(e) }); } });
 app.get('/api/findings', requireKey, (req,res)=>{ const f=read(FINDINGS,[]); res.json({ findings: f, risk: riskFrom(f), counts:{ Critical: f.filter(x=>x.severity==='Critical').length, High: f.filter(x=>x.severity==='High').length, Medium: f.filter(x=>x.severity==='Medium').length, Low: f.filter(x=>x.severity==='Low').length, Info: f.filter(x=>x.severity==='Info').length, total: f.length } }); });
 app.get('/api/history', requireKey, (req,res)=>{ res.json({ history: read(HISTORY,[]) }); });
 app.delete('/api/findings', requireKey, (req,res)=>{ write(FINDINGS,[]); write(HISTORY,[]); res.json({ ok:true, cleared:true }); });
 app.get('/api/targets', requireKey, (req,res)=>{ let t=read(TARGETS_F,null); if(!t){ t=DEFAULT_TARGETS; write(TARGETS_F,t);} res.json({ targets: t }); });
-app.post('/api/targets', requireKey, (req,res)=>{ const norm=[...new Set((req.body.targets||[]).map(x=>String(x).trim().replace(/\/$/,'')))].filter(x=>x.startsWith('http')); write(TARGETS_F, norm); res.json({ targets: norm }); });
+app.post('/api/targets', requireKey, (req,res)=>{ const _b=getBilling(); const _limit=(PLANS[_b.plan]||PLANS.starter).targets; const _norm=[...new Set((req.body.targets||[]).map(x=>String(x).trim().replace(/\/$/,'')))].filter(x=>x.startsWith('http')); if(_norm.length>_limit) return res.status(402).json({ error: 'Target limit reached for plan '+_b.plan+' ('+_limit+'). Upgrade to Pro / Enterprise to add more targets.', plan: _b.plan, limit: _limit }); write(TARGETS_F, _norm); res.json({ targets: _norm }); });
 const AUTO_INTERVAL_MS = 6*60*60*1000;
 function autoScanState(){ const s=read(AUTOSCAN_F,{enabled:false, last_auto_scan:null, scans_run:0}); const last=s.last_auto_scan?new Date(s.last_auto_scan).getTime():0; const next=last?new Date(last+AUTO_INTERVAL_MS).toISOString():null; return { enabled: !!s.enabled, last_auto_scan: s.last_auto_scan||null, next_scan_at: s.enabled?next:null, scans_run: s.scans_run||0, interval_hours: 6, updated_at: s.updated_at||null }; }
 app.get('/api/auto-scan', requireKey, (req,res)=>{ res.json(autoScanState()); });
@@ -118,5 +163,5 @@ app.get('/api/fix-prs', requireKey, (req,res)=>{ res.json({ prs: read(PRS,[]) })
 app.post('/api/fix-prs/:id/approve', requireKey, (req,res)=>{ const prs=read(PRS,[]); const p=prs.find(x=>x.id===req.params.id); if(!p) return res.status(404).json({ error:'PR not found' }); p.status='approved'; p.approved_at=nowISO(); write(PRS, prs); res.json({ ok:true, pr: p, note:'Approved. Apply in repo / Cloudflare - Sentinel never auto-merges without approval.' }); });
 setInterval(async ()=>{ try{ await healthCheck(); const cfg=read(AUTOSCAN_F,{enabled:false, last_auto_scan:null, scans_run:0}); if(cfg.enabled){ const last=cfg.last_auto_scan?new Date(cfg.last_auto_scan).getTime():0; if(Date.now()-last >= AUTO_INTERVAL_MS){ console.log('Auto-scan due - scanning all targets'); await doScan(read(TARGETS_F, DEFAULT_TARGETS)); const upd=read(AUTOSCAN_F,{enabled:true}); upd.last_auto_scan=nowISO(); upd.scans_run=(upd.scans_run||0)+1; upd.updated_at=nowISO(); write(AUTOSCAN_F, upd); console.log('Auto-scan done, run #'+upd.scans_run); } } }catch(e){ console.log('Auto task error', String(e)); } }, 60*1000);
 const PORT = process.env.PORT || 8082;
-app.listen(PORT, ()=> console.log('Sentinel Cloud v17 on ' + PORT + ' dataDir=' + DATA));
+app.listen(PORT, ()=> console.log('Sentinel Cloud v17.2 on ' + PORT + ' dataDir=' + DATA));
 

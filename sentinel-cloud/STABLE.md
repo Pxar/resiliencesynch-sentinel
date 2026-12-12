@@ -1,30 +1,26 @@
-# Sentinel Cloud v17 - LOCKED STABLE
-Version: Sentinel Cloud v17 (Locked Stable + Cloud Hardening)
+# Sentinel Cloud v17.2 - LOCKED STABLE - Real Stripe Checkout
+Version: Sentinel Cloud v17.2 (Locked Stable + Real Stripe Checkout)
 Locked: 2026-12-12 - Do not change stable files without a new versioned fix.
-## What v17 is
-- NEW Coolify app sentinel-cloud, separate service from Sentinel Lite proxy. Does NOT touch Lite.
-- Root: sentinel-cloud | Port: 8082 | Domain: sentinel.resiliencesynch.au | Volume: sentinel_cloud_data:/app/data
-- Env: SENTINEL_CLOUD_SECRET (required) + STRIPE_SECRET_KEY (optional) + SENTINEL_MODE=monitor
-- Portal: Scan + AI triage + Live Attacker Test + Targets + Virtual Patches + Fix PRs + Early Warning + Anomaly + Honeypot + Degradation + Latency + Board PDF + Auto-scan 6h + Billing status
-## Lessons learnt applied (do not regress)
-1. ASCII ONLY - every file checked, no mangled UTF-8, no emoji in code.
-2. Dockerfile EXISTS in repo root (sentinel-cloud/Dockerfile) - FROM node:20-alpine, COPY package.json, npm install --omit=dev, COPY ., EXPOSE 8082, CMD node server.js. Never deploy without Dockerfile.
-3. package.json HAS express + start script. Every require() resolves to package.json or Node builtin (fs/path/http/https/url). No missing modules.
-4. DATA dir: /app/data (Coolify volume) with fallback to ./data if /app not writable. mkdir recursive, never crash on missing dir.
-5. requireKey uses SENTINEL_CLOUD_SECRET first, then SENTINEL_DASHBOARD_KEY, SENTINEL_KEY. Error tells user exact env name.
-6. /api/status + /healthz are PUBLIC (no key) so Coolify / first-load check works. All other /api/* require key.
-7. Attacker-sim: PARALLEL probes via Promise.all, 15s hard server timeout, 9 probes (incl Latency), each probe records ms, returns elapsed_ms. Never sequential 80s.
-8. isHtml defensive: h() returns '' if headers falsy, isHtml defaults headers to {}. Server passes r.headers explicitly. Never call isHtml(body) without headers.
-9. Modal: progress (i+1)/9, 25s client timeout, elapsed timer every 1s, Close aborts fetch + clears timer. Never hangs at 8/9.
-10. No auto-merge, no auto-enforce without approval. Monitor-first, approval-gated. Never block whole tenant for one session. Never create workspace sentinel3. Never delete wildcard routing.
-11. No placeholders / stubs / TODOs. All routes live.
-12. node --check on server.js + scanner.js + phase2.js before commit. No empty commits - git status checked.
-## Verified in sweep (2026-12-12)
-- ASCII-only, Dockerfile + package.json + server + scanner + phase2 + dashboard all present and non-empty
-- node --check PASS on all 3 JS files
-- Static dep sweep PASS: all requires resolve
-- Route sweep PASS: /healthz, /api/status, /api/billing, /api/scan, /api/attacker-sim (9 probes), /api/findings, /api/targets, /api/health, /api/anomalies, /api/virtual-patches, /api/fix-prs all present
-- Coolify checklist in PS1 footer: Force Rebuild, verify /api/status + portal
+## What v17.2 adds (additive on v17 + v17.1 compose fix)
+- Real Stripe Checkout, self-serve, no manual key handoff.
+- Plans: Starter $29/mo 1 target, Pro $99/mo 10 targets, Enterprise $299/mo unlimited. Defaults via SENTINEL_PRICE_*_CENTS, or Stripe Price IDs via STRIPE_PRICE_STARTER / PRO / ENTERPRISE.
+- Endpoints: GET /api/billing/plans (public), GET /api/billing (key), POST /api/billing/checkout (public, email+plan -> Checkout URL), GET /api/billing/session?session_id= (verifies payment, returns workspaceKey once), POST /api/billing/webhook (raw body, HMAC verify if STRIPE_WEBHOOK_SECRET set).
+- After payment: billing.json stores plan=status active, email, stripeCustomerId, stripeSubscriptionId, workspaceKey sk_live_ + random 24 bytes. Portal shows key once with Copy + Use this key.
+- Target limit enforced: POST /api/targets returns 402 if over plan limit. Starter 1, Pro 10, Enterprise 999.
+- Webhook: checkout.session.completed -> active + key, subscription.updated -> status, subscription.deleted -> cancelled.
+- Stripe via direct https to api.stripe.com, NO new npm dep. No SDK version drift. Timeout 10s. Errors returned as Stripe 4xx message.
+- Portal works without Stripe: if STRIPE_SECRET_KEY empty, Checkout disabled, plans shown, billing status says Stripe not configured. No crash.
+## Lessons learnt (do not regress)
+- ASCII only, node --check on all JS, no missing modules, Dockerfile + compose both present.
+- /api/status + /healthz + /api/billing/plans are PUBLIC (new users have no key yet). All other /api/* require key except checkout/session/webhook which are public by design.
+- Webhook uses express.raw - must stay BEFORE json parsing for that route. Do not move it after global json.
+- Never expose full workspaceKey in /api/billing - only hint last 4. Full key only via /api/billing/session after paid verification.
+- Never auto-merge, never block whole tenant, monitor-first, approval-gated. Same guardrails as v17.
+## Coolify env for v17.2
+- Required: SENTINEL_CLOUD_SECRET (admin key, existing)
+- For Checkout: STRIPE_SECRET_KEY (sk_live_... or sk_test_... for test), STRIPE_WEBHOOK_SECRET (whsec_... optional but recommended)
+- Optional prices: SENTINEL_PRICE_STARTER_CENTS / PRO / ENTERPRISE, or STRIPE_PRICE_STARTER / PRO / ENTERPRISE (Price IDs from Stripe Dashboard)
+- Stripe Dashboard: Create webhook -> https://sentinel.resiliencesynch.au/api/billing/webhook -> events checkout.session.completed, customer.subscription.updated, customer.subscription.deleted
 ## Do not
-- Do not deploy Cloud into Lite proxy app. Do not paste key in chat - use <YOUR_KEY>.
+- Do not paste Stripe secret or workspace key in chat. Do not deploy into Lite. Do not delete wildcard.
 
