@@ -1,0 +1,20 @@
+services:
+  sentinel-cloud:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    expose:
+      - "8082"
+    volumes:
+      - sentinel_cloud_data:/app/data
+    environment:
+      - PORT=8082
+      - NODE_ENV=production
+      - SENTINEL_CLOUD_SECRET=${SENTINEL_CLOUD_SECRET}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
+      - SENTINEL_MODE=${SENTINEL_MODE:-monitor}
+    restart: unless-stopped
+volumes:
+  sentinel_cloud_data:
+    name: sentinel_cloud_data
+
