@@ -1,4 +1,4 @@
-﻿// Out-of-band scanner v1.1 â€” FIX: ignore SPA fallback (HTML) for exposed-path checks.
+// Out-of-band scanner v1.1 - FIX: ignore SPA fallback (HTML) for exposed-path checks.
 // Phase 1.0 flagged any 200 as Critical, even when body was index.html. v1.1 requires real content.
 const http = require('http');
 const https = require('https');
@@ -67,17 +67,17 @@ async function scanTarget(target){
       break;
     }
   }
-  // Exposed paths â€” v1.1: ignore SPA fallback HTML
+  // Exposed paths - v1.1: ignore SPA fallback HTML
   const env = await fetchOnce(base + '/.env');
   if(env.status === 200 && isRealEnv(env.body)){
-    findings.push({ id: `${target}::exposed-env`, target, check:'exposed-env', title:'Exposed /.env â€” secrets readable', severity:'Critical', evidence:{ status: env.status, snippet: env.body.slice(0,300) }, url: base+'/.env' });
+    findings.push({ id: `${target}::exposed-env`, target, check:'exposed-env', title:'Exposed /.env - secrets readable', severity:'Critical', evidence:{ status: env.status, snippet: env.body.slice(0,300) }, url: base+'/.env' });
   }
   const gitHead = await fetchOnce(base + '/.git/HEAD');
   if(gitHead.status === 200 && isRealGitHead(gitHead.body)){
-    findings.push({ id: `${target}::exposed-git`, target, check:'exposed-git', title:'Exposed /.git/HEAD â€” source readable', severity:'Critical', evidence:{ status: gitHead.status, snippet: gitHead.body.slice(0,300) }, url: base+'/.git/HEAD' });
+    findings.push({ id: `${target}::exposed-git`, target, check:'exposed-git', title:'Exposed /.git/HEAD - source readable', severity:'Critical', evidence:{ status: gitHead.status, snippet: gitHead.body.slice(0,300) }, url: base+'/.git/HEAD' });
   }
   // /admin /api/docs: only flag if NOT HTML fallback AND not SPA shell
-  for(const [p, check, title, sev] of [['/admin','exposed-admin','Public /admin reachable â€” verify it is behind auth / allowlist','Medium'], ['/api/docs','exposed-docs','Public /api/docs or Swagger â€” leaks API shape','Low'], ['/swagger','exposed-docs','Public /swagger â€” leaks API shape','Low']]){
+  for(const [p, check, title, sev] of [['/admin','exposed-admin','Public /admin reachable - verify it is behind auth / allowlist','Medium'], ['/api/docs','exposed-docs','Public /api/docs or Swagger - leaks API shape','Low'], ['/swagger','exposed-docs','Public /swagger - leaks API shape','Low']]){
     const r = await fetchOnce(base + p);
     if(r.status === 200 && r.body && !isHtml(r.body, r.headers)){
       findings.push({ id: `${target}::${check}`, target, check, title, severity: sev, evidence:{ status:r.status, snippet: r.body.slice(0,300) }, url: base+p });
