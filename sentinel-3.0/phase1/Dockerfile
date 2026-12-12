@@ -1,10 +1,10 @@
 ﻿FROM node:20-alpine
 WORKDIR /app
 COPY package.json ./
-COPY server.js ./
-COPY lib/ ./lib/
-COPY public/ ./public/
-COPY .env.example ./
-ENV PORT=8081
+RUN npm install --production
+COPY . ./
 EXPOSE 8081
+ENV PORT=8081
+ENV NODE_ENV=production
 CMD ["node", "server.js"]
+
