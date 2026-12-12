@@ -1,0 +1,7 @@
+// Sentinel Cloud v20 - Full-stack data layer (file-backed collections, Postgres-ready interface)
+// Each collection is a JSON file in DATA dir. Same API as a DB table: all / get / insert / update / remove.
+// To migrate to Postgres later, replace these file reads with SQL - callers use the same methods.
+const fs = require('fs'); const path = require('path');
+function makeStore(dataDir){ function fileFor(name){ return path.join(dataDir, name + '.json'); } function all(name){ try{ const v = JSON.parse(fs.readFileSync(fileFor(name), 'utf8')); return Array.isArray(v) ? v : []; }catch(e){ return []; } } function save(name, rows){ fs.writeFileSync(fileFor(name), JSON.stringify(rows, null, 2)); return rows; } function insert(name, obj){ const rows = all(name); const row = { id: name + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,8), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...obj }; rows.unshift(row); save(name, rows.slice(0,500)); return row; } function update(name, id, patch){ const rows = all(name); const i = rows.findIndex(r=>r.id===id); if(i<0) return null; rows[i] = { ...rows[i], ...patch, updated_at: new Date().toISOString() }; save(name, rows); return rows[i]; } function remove(name, id){ const rows = all(name); const kept = rows.filter(r=>r.id!==id); save(name, kept); return rows.length - kept.length; } function get(name, id){ return all(name).find(r=>r.id===id) || null; } return { all, save, insert, update, remove, get, fileFor }; }
+module.exports = { makeStore };
+
