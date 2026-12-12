@@ -1,4 +1,4 @@
-# Sentinel 3.0 Phase 1 — separate Coolify app, NOT in front of ResilienceSynch.
+﻿# Sentinel 3.0 Phase 1 - separate Coolify app, NOT in front of ResilienceSynch.
 # Domain example: sentinel3.resiliencesynch.au -> port 8081
 services:
   sentinel3-phase1:
