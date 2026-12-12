@@ -5,7 +5,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { scanAll, fetchOnce } = require('./lib/scanner');
+const { scanAll, fetchOnce, isHtml, isRealEnv, isRealGitHead } = require('./lib/scanner');
 const phase2 = require('./lib/phase2');
 const app = express();
 app.use(express.json({ limit: '2mb' }));
@@ -56,14 +56,25 @@ function analyzeTelemetry(events){
   }
   return anomalies;
 }
-app.get('/api/status', (req,res)=>{ res.json({ ok:true, version:'3.0 Phase 3 FULL (Locked Stable + Early Warning + Autonomous Response)', mode: process.env.SENTINEL_MODE || 'monitor', dataDir: DATA }); });
+app.get('/api/status', (req,res)=>{ res.json({ ok:true, version:'3.0 v15 (Locked Stable + Live Attacker Sim + Live Auto-scan + Space Grotesk + Clean Labels)', mode: process.env.SENTINEL_MODE || 'monitor', dataDir: DATA }); });
 app.get('/api/findings', requireKey, (req,res)=>{ const f=read(FINDINGS,[]); res.json({ findings: f, risk: riskFrom(f), counts:{ Critical: f.filter(x=>x.severity==='Critical').length, High: f.filter(x=>x.severity==='High').length, Medium: f.filter(x=>x.severity==='Medium').length, Low: f.filter(x=>x.severity==='Low').length, Info: f.filter(x=>x.severity==='Info').length, total: f.length } }); });
 app.get('/api/history', requireKey, (req,res)=>{ res.json({ history: read(HISTORY,[]) }); });
 app.delete('/api/findings', requireKey, (req,res)=>{ write(FINDINGS,[]); write(HISTORY,[]); res.json({ ok:true, cleared:true }); });
 app.get('/api/targets', requireKey, (req,res)=>{ let t=read(TARGETS_F,null); if(!t){ t=DEFAULT_TARGETS; write(TARGETS_F,t);} res.json({ targets: t }); });
 app.post('/api/targets', requireKey, (req,res)=>{ const norm=[...new Set((req.body.targets||[]).map(x=>String(x).trim().replace(/\/$/,'')))].filter(x=>x.startsWith('http')); write(TARGETS_F, norm); res.json({ targets: norm }); });
-app.get('/api/auto-scan', requireKey, (req,res)=>{ res.json(read(AUTOSCAN_F,{enabled:false})); });
-app.post('/api/auto-scan', requireKey, (req,res)=>{ const enabled=!!req.body.enabled; write(AUTOSCAN_F,{enabled, updated_at: nowISO()}); res.json({ ok:true, enabled }); });
+const AUTO_INTERVAL_MS = 6*60*60*1000;
+function autoScanState(){ const s=read(AUTOSCAN_F,{enabled:false, last_auto_scan:null, scans_run:0}); const last=s.last_auto_scan?new Date(s.last_auto_scan).getTime():0; const next=last?new Date(last+AUTO_INTERVAL_MS).toISOString():null; return { enabled: !!s.enabled, last_auto_scan: s.last_auto_scan||null, next_scan_at: s.enabled?next:null, scans_run: s.scans_run||0, interval_hours: 6, updated_at: s.updated_at||null }; }
+app.get('/api/auto-scan', requireKey, (req,res)=>{ res.json(autoScanState()); });
+app.post('/api/auto-scan', requireKey, (req,res)=>{ const cur=read(AUTOSCAN_F,{enabled:false, last_auto_scan:null, scans_run:0}); const enabled=!!req.body.enabled; const next={ ...cur, enabled, updated_at: nowISO() }; write(AUTOSCAN_F, next); res.json({ ok:true, ...autoScanState() }); });
+// Attacker simulation - LIVE: real HTTP probes, not simulated
+const ATTACKER_F = F('attacker_sim.json');
+app.post('/api/attacker-sim', requireKey, async (req,res)=>{ try{ const target=String(req.body.target||'').trim().replace(/\/$/,''); if(!target) return res.status(400).json({ error:'target required' }); const probes=[]; const paths=['/.env','/.git/HEAD','/admin','/api/v1/admin','/api/docs','/api/health']; for(const p of paths){ const r=await fetchOnce(target+p); let leaked=false; let detail=''; if(p==='/.env'){ leaked = r.status===200 && isRealEnv(r.body||''); detail = leaked ? 'Real .env content returned - EXPOSED' : (r.status===200 ? 'Returned 200 but body is HTML fallback or empty - not a real leak' : 'Blocked - HTTP '+r.status); } else if(p==='/.git/HEAD'){ leaked = r.status===200 && isRealGitHead(r.body||''); detail = leaked ? 'Real .git/HEAD returned - repo exposed' : 'Blocked - HTTP '+r.status; } else if(p==='/admin' || p==='/api/v1/admin'){ leaked = r.status===200 && !isHtml(r.body||''); detail = leaked ? 'Admin endpoint returned non-HTML 200 - check auth' : (r.status===200 ? 'Returned 200 HTML (login / SPA fallback) - not confirmed exposed' : 'Blocked - HTTP '+r.status); } else { leaked = false; detail = 'Probed - HTTP '+r.status; } probes.push({ path: p, status: r.status, leaked, detail, evidence: (r.body||'').slice(0,200) }); }
+ // Open redirect probe
+ const redir = await fetchOnce(target+'/login?next=https://evil.com'); const redirLeaked = (redir.headers && JSON.stringify(redir.headers).includes('evil.com')); probes.push({ path: '/login?next=https://evil.com (open redirect)', status: redir.status, leaked: redirLeaked, detail: redirLeaked ? 'Redirect points to evil.com - open redirect EXPOSED' : 'No open redirect to evil.com', evidence: '' });
+ // Headers probe via home
+ const home = await fetchOnce(target+'/'); const h = home.headers||{}; const hasHsts = !!h['strict-transport-security']; const hasCsp = !!(h['content-security-policy']||h['content-security-policy-report-only']); probes.push({ path: 'Headers: HSTS / CSP', status: home.status, leaked: !hasHsts || !hasCsp, detail: 'HSTS: '+(hasHsts?'present':'MISSING')+' | CSP: '+(hasCsp?'present':'MISSING'), evidence: '' });
+ const exposed = probes.filter(p=>p.leaked).length; const out={ target, at: nowISO(), probes, exposed, total: probes.length, verdict: exposed===0 ? 'PASS - no exposed paths in this live test' : exposed+' path(s) EXPOSED - enable virtual patch and re-run' }; const hist=read(ATTACKER_F,[]); hist.unshift(out); write(ATTACKER_F, hist.slice(0,20)); res.json(out); }catch(e){ res.status(500).json({ error: String(e) }); } });
+app.get('/api/attacker-sim', requireKey, (req,res)=>{ res.json({ history: read(ATTACKER_F,[]) }); });
 app.post('/api/scan', requireKey, async (req,res)=>{ try{ const targets=req.body.targets && req.body.targets.length ? req.body.targets : read(TARGETS_F, DEFAULT_TARGETS); const out=await doScan(targets); res.json({ ok:true, scanned: out.scanned, findings: out.fresh, risk: out.risk, patches: out.patches, prs: out.prs }); }catch(e){ res.status(500).json({ error: String(e) }); } });
 // Early Warning
 app.get('/api/health', requireKey, async (req,res)=>{ const h=read(HEALTH_F,[]); res.json({ health: h, checked: h.length? h[0].checked_at : null }); });
@@ -90,7 +101,7 @@ app.get('/api/virtual-patches', requireKey, (req,res)=>{ res.json({ patches: rea
 app.post('/api/virtual-patches/:id/toggle', requireKey, (req,res)=>{ const patches=read(PATCHES,[]); const p=patches.find(x=>x.id===req.params.id); if(!p) return res.status(404).json({ error:'Patch not found' }); p.enabled=!p.enabled; p.updated_at=nowISO(); if(p.enabled){ let lat=read(LAT_F,[]); lat.push({ finding: p.title, target: p.target, detected_at: p.created_at, patched_at: nowISO(), detect_to_patch_min: 0, target_min: 5 }); write(LAT_F, lat.slice(-100)); } write(PATCHES, patches); res.json({ ok:true, patch: p }); });
 app.get('/api/fix-prs', requireKey, (req,res)=>{ res.json({ prs: read(PRS,[]) }); });
 app.post('/api/fix-prs/:id/approve', requireKey, (req,res)=>{ const prs=read(PRS,[]); const p=prs.find(x=>x.id===req.params.id); if(!p) return res.status(404).json({ error:'PR not found' }); p.status='approved'; p.approved_at=nowISO(); write(PRS, prs); res.json({ ok:true, pr: p, note:'Approved. Apply in repo / Cloudflare - Sentinel never auto-merges without approval.' }); });
-setInterval(async ()=>{ try{ const cfg=read(AUTOSCAN_F,{enabled:false}); if(cfg.enabled){ await doScan(read(TARGETS_F, DEFAULT_TARGETS)); } await healthCheck(); }catch(e){ console.log('Auto task error', String(e)); } }, 60*1000);
+setInterval(async ()=>{ try{ await healthCheck(); const cfg=read(AUTOSCAN_F,{enabled:false, last_auto_scan:null, scans_run:0}); if(cfg.enabled){ const last=cfg.last_auto_scan?new Date(cfg.last_auto_scan).getTime():0; if(Date.now()-last >= AUTO_INTERVAL_MS){ console.log('Auto-scan due - scanning all targets'); await doScan(read(TARGETS_F, DEFAULT_TARGETS)); const upd=read(AUTOSCAN_F,{enabled:true}); upd.last_auto_scan=nowISO(); upd.scans_run=(upd.scans_run||0)+1; upd.updated_at=nowISO(); write(AUTOSCAN_F, upd); console.log('Auto-scan done, run #'+upd.scans_run); } } }catch(e){ console.log('Auto task error', String(e)); } }, 60*1000);
 const PORT = process.env.PORT || 8081;
 app.listen(PORT, ()=> console.log('Sentinel 3.0 Phase 3 FULL on ' + PORT));
 
