@@ -1,0 +1,15 @@
+{
+  "name": "sentinel-cloud",
+  "version": "17.0.0",
+  "description": "Sentinel Cloud v17 - AI-powered 24/7 security platform",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
