@@ -1,4 +1,5 @@
-// Out-of-band scanner — SAFE checks only on prod. No exploitation, no brute force, no password guessing.
+﻿// Out-of-band scanner v1.1 â€” FIX: ignore SPA fallback (HTML) for exposed-path checks.
+// Phase 1.0 flagged any 200 as Critical, even when body was index.html. v1.1 requires real content.
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
@@ -8,7 +9,7 @@ function fetchOnce(targetUrl, opts={}){
     try{
       const u = new URL(targetUrl);
       const lib = u.protocol === 'https:' ? https : http;
-      const req = lib.request({ hostname: u.hostname, port: u.port || (u.protocol==='https:'?443:80), path: u.pathname + u.search, method: opts.method || 'GET', headers: { 'user-agent': 'Sentinel-3.0-Scanner/1.0 (safe-check)', 'accept': '*/*', ...(opts.headers||{}) }, timeout: 10000 }, (res)=>{
+      const req = lib.request({ hostname: u.hostname, port: u.port || (u.protocol==='https:'?443:80), path: u.pathname + u.search, method: opts.method || 'GET', headers: { 'user-agent': 'Sentinel-3.0-Scanner/1.1 (safe-check)', 'accept': '*/*', ...(opts.headers||{}) }, timeout: 10000 }, (res)=>{
         let body=''; res.on('data',c=>{ if(body.length<20000) body+=c; }); res.on('end',()=>resolve({ status: res.statusCode, headers: res.headers, body: body.slice(0,20000), url: targetUrl }));
       });
       req.on('timeout', ()=>{ req.destroy(); resolve({ status: 0, headers:{}, body:'', url: targetUrl, error:'timeout' }); });
@@ -18,6 +19,23 @@ function fetchOnce(targetUrl, opts={}){
   });
 }
 function h(headers, name){ const v = headers[name.toLowerCase()]; return Array.isArray(v) ? v.join(', ') : (v||''); }
+function isHtml(body, headers){
+  const ct = String(h(headers,'content-type')||'').toLowerCase();
+  if(ct.includes('text/html')) return true;
+  const t = String(body||'').trim().toLowerCase();
+  return t.startsWith('<!doctype html') || t.startsWith('<html') || t.includes('<div id="root"') || t.includes('resiliencesynch');
+}
+function isRealEnv(body){
+  const t = String(body||'').trim();
+  if(!t || isHtml(t, {})) return false;
+  // Real .env looks like KEY=VALUE lines, no HTML tags
+  if(t.includes('<')) return false;
+  return /^[A-Z_][A-Z0-9_]*\s*=/.test(t) || t.split('\n').filter(l=>/^[A-Z_][A-Z0-9_]*\s*=/.test(l.trim())).length >= 1;
+}
+function isRealGitHead(body){
+  const t = String(body||'').trim();
+  return t.startsWith('ref:') && !t.includes('<');
+}
 
 async function scanTarget(target){
   const findings = [];
@@ -25,7 +43,6 @@ async function scanTarget(target){
   const base = target.replace(/\/$/, '');
   const home = await fetchOnce(base + '/');
   const evidence = { home_status: home.status, home_headers: Object.keys(home.headers||{}), server: h(home.headers,'server'), powered: h(home.headers,'x-powered-by') };
-  // 1. Security headers
   const checks = [
     ['missing-hsts', 'Strict-Transport-Security', 'Missing Strict-Transport-Security', 'Medium'],
     ['missing-csp', 'Content-Security-Policy', 'Missing Content-Security-Policy', 'Medium'],
@@ -40,7 +57,6 @@ async function scanTarget(target){
   if(h(home.headers,'server') || h(home.headers,'x-powered-by')){
     findings.push({ id: `${target}::server-leak`, target, check:'server-leak', title:`Server header leaks: ${h(home.headers,'server')||''} ${h(home.headers,'x-powered-by')||''}`.trim(), severity:'Low', evidence, url: base+'/' });
   }
-  // 2. Cookie flags on home / login
   const login = await fetchOnce(base + '/login');
   const setCookie = login.headers['set-cookie'] || home.headers['set-cookie'] || [];
   const cookies = Array.isArray(setCookie) ? setCookie : [setCookie].filter(Boolean);
@@ -51,41 +67,41 @@ async function scanTarget(target){
       break;
     }
   }
-  // 3. Exposed paths — GET only, check status + body snippet, never exploit
-  const exposed = [
-    ['/.env', 'exposed-env', 'Exposed /.env — secrets readable', 'Critical'],
-    ['/.git/HEAD', 'exposed-git', 'Exposed /.git/HEAD — source readable', 'Critical'],
-    ['/admin', 'exposed-admin', 'Public /admin reachable — verify it is behind auth / allowlist', 'Medium'],
-    ['/api/docs', 'exposed-docs', 'Public /api/docs or Swagger — leaks API shape', 'Low'],
-    ['/swagger', 'exposed-docs', 'Public /swagger — leaks API shape', 'Low'],
-  ];
-  for(const [p, check, title, sev] of exposed){
+  // Exposed paths â€” v1.1: ignore SPA fallback HTML
+  const env = await fetchOnce(base + '/.env');
+  if(env.status === 200 && isRealEnv(env.body)){
+    findings.push({ id: `${target}::exposed-env`, target, check:'exposed-env', title:'Exposed /.env â€” secrets readable', severity:'Critical', evidence:{ status: env.status, snippet: env.body.slice(0,300) }, url: base+'/.env' });
+  }
+  const gitHead = await fetchOnce(base + '/.git/HEAD');
+  if(gitHead.status === 200 && isRealGitHead(gitHead.body)){
+    findings.push({ id: `${target}::exposed-git`, target, check:'exposed-git', title:'Exposed /.git/HEAD â€” source readable', severity:'Critical', evidence:{ status: gitHead.status, snippet: gitHead.body.slice(0,300) }, url: base+'/.git/HEAD' });
+  }
+  // /admin /api/docs: only flag if NOT HTML fallback AND not SPA shell
+  for(const [p, check, title, sev] of [['/admin','exposed-admin','Public /admin reachable â€” verify it is behind auth / allowlist','Medium'], ['/api/docs','exposed-docs','Public /api/docs or Swagger â€” leaks API shape','Low'], ['/swagger','exposed-docs','Public /swagger â€” leaks API shape','Low']]){
     const r = await fetchOnce(base + p);
-    if(r.status === 200 && r.body && r.body.length > 0 && !r.body.toLowerCase().includes('not found') && !r.body.toLowerCase().includes('workspace not found')){
-      // For /admin /docs, 200 alone is not a vuln, it is exposure to verify — keep as Medium/Low, not Critical
+    if(r.status === 200 && r.body && !isHtml(r.body, r.headers)){
       findings.push({ id: `${target}::${check}`, target, check, title, severity: sev, evidence:{ status:r.status, snippet: r.body.slice(0,300) }, url: base+p });
     }
   }
-  // 4. Open-redirect header check — do NOT follow, just inspect Location
   const redir = await fetchOnce(base + '/login?next=https://evil.example.com');
   const loc = h(redir.headers, 'location');
   if(loc && loc.includes('evil.example.com')){
     findings.push({ id: `${target}::open-redirect`, target, check:'open-redirect', title:'Open redirect: /login?next= redirects to external evil.example.com', severity:'Medium', evidence:{ location: loc, status: redir.status }, url: base+'/login?next=https://evil.example.com' });
   }
-  // 5. security.txt
   const secTxt = await fetchOnce(base + '/.well-known/security.txt');
   if(secTxt.status !== 200){
     findings.push({ id: `${target}::no-security-txt`, target, check:'no-security-txt', title:'Missing /.well-known/security.txt', severity:'Info', evidence:{ status: secTxt.status }, url: base+'/.well-known/security.txt' });
   }
-  // 6. TLS hint
   if(target.startsWith('http://')){
     findings.push({ id: `${target}::tls-weak`, target, check:'tls-weak', title:'Target is HTTP, not HTTPS', severity:'High', evidence:{ target }, url: target });
   }
   return { target, scanned_at: new Date().toISOString(), duration_ms: Date.now()-started, home_status: home.status, findings };
 }
 async function scanAll(targets){
+  const norm = [...new Set(targets.map(t=>String(t).trim().replace(/\/$/, '')))];
   const results = [];
-  for(const t of targets){ results.push(await scanTarget(t)); }
+  for(const t of norm){ results.push(await scanTarget(t)); }
   return results;
 }
-module.exports = { scanTarget, scanAll, fetchOnce };
+module.exports = { scanTarget, scanAll, fetchOnce, isHtml, isRealEnv, isRealGitHead };
+
