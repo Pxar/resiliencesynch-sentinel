@@ -1,0 +1,18 @@
+{
+  "name": "Sentinel 3.0 Phase 1",
+  "version": "1.0.0",
+  "prd": "Sentinel 3.0 PRD v1.0 \u2014 see sentinel-3.0-PRD-v1.0.pdf",
+  "service": "Separate out-of-band scanner + AI triage + dashboard. Port 8081. Does NOT touch Lite proxy (port 8080).",
+  "deploy": "Create a NEW Coolify app from this folder. Do NOT deploy into the Lite proxy app. Set SENTINEL_KEY, SCAN_TARGETS. Domain: sentinel3.resiliencesynch.au",
+  "files": [
+    "server.js",
+    "lib/scanner.js",
+    "lib/triage.js",
+    "lib/store.js",
+    "lib/threatIntel.js",
+    "public/dashboard.html",
+    "package.json",
+    "docker-compose.yml",
+    "README.md"
+  ]
+}

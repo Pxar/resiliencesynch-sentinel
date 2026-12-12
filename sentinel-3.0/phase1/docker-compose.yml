@@ -1,0 +1,19 @@
+# Sentinel 3.0 Phase 1 — separate Coolify app, NOT in front of ResilienceSynch.
+# Domain example: sentinel3.resiliencesynch.au -> port 8081
+services:
+  sentinel3-phase1:
+    build: .
+    restart: unless-stopped
+    environment:
+      - PORT=8081
+      - SENTINEL_KEY=${SENTINEL_KEY:-change-me-in-coolify}
+      - SCAN_TARGETS=${SCAN_TARGETS:-https://resiliencesynch.au,https://rch.resiliencesynch.au,https://sentinel-test.resiliencesynch.au}
+      - SCAN_INTERVAL_MIN=${SCAN_INTERVAL_MIN:-60}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-gpt-4o-mini}
+    volumes:
+      - sentinel3-data:/app/data
+    ports:
+      - "8081:8081"
+volumes:
+  sentinel3-data:

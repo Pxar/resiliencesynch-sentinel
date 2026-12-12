@@ -1,0 +1,38 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sentinel 3.0 — Phase 1 Dashboard</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1220;color:#e6edf3}
+header{padding:20px 28px;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:22px}h1 span{color:#2dd4bf}.pill{padding:6px 12px;border-radius:999px;background:#0f766e;font-weight:700;font-size:12px}
+main{padding:24px 28px;max-width:1100px;margin:0 auto}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+.card{background:#111c33;border:1px solid #1e293b;border-radius:14px;padding:16px}.card b{font-size:28px;display:block}.card span{color:#94a3b8;font-size:13px}
+.card.crit b{color:#f87171}.card.high b{color:#fb923c}
+table{width:100%;border-collapse:collapse;background:#111c33;border-radius:12px;overflow:hidden}th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #1e293b;font-size:13px;vertical-align:top}th{color:#94a3b8}
+.sev{padding:3px 8px;border-radius:999px;font-weight:700;font-size:11px}.Critical{background:#7f1d1d}.High{background:#7c2d12}.Medium{background:#713f12}.Low{background:#1e3a5f}.Info{background:#334155}
+button{background:#0f766e;color:#fff;border:0;padding:10px 16px;border-radius:10px;font-weight:700;cursor:pointer}input{padding:10px;border-radius:10px;border:1px solid #334155;background:#0b1220;color:#fff;width:260px}
+pre{white-space:pre-wrap;word-break:break-word;background:#020617;padding:12px;border-radius:10px;font-size:12px}
+@media(max-width:700px){.grid{grid-template-columns:1fr 1fr}table{font-size:12px}}
+</style></head><body>
+<header><h1>Sentinel <span>3.0</span> — Phase 1 · Scanner + AI Triage</h1><span class="pill">OUT-OF-BAND · LITE PROXY UNTOUCHED</span></header>
+<main>
+<div class="grid"><div class="card"><b id="risk">–</b><span>Risk score (0–100)</span></div><div class="card crit"><b id="crit">–</b><span>Critical</span></div><div class="card high"><b id="high">–</b><span>High</span></div><div class="card"><b id="total">–</b><span>Total findings</span></div></div>
+<div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap"><input id="key" type="password" placeholder="Sentinel key (?key=)"><button onclick="runScan()">Run scan now</button><button onclick="load()" style="background:#334155">Refresh</button><span id="status" style="color:#94a3b8;align-self:center"></span></div>
+<div id="intel" style="margin-bottom:14px"></div>
+<table><thead><tr><th>Severity</th><th>Finding</th><th>Target</th><th>Fix</th><th>Last seen</th></tr></thead><tbody id="rows"><tr><td colspan="5">Loading…</td></tr></tbody></table>
+<p style="color:#94a3b8;font-size:13px">Phase 1 does safe checks only on prod. No exploitation, no brute force. Full exploit validation only on sentinel-test. Fixes are suggestions — human approves. Phase 2 adds virtual patching with approval.</p>
+</main>
+<script>
+async function load(){
+  const r=await fetch('/api/v1/summary'); const s=await r.json();
+  document.getElementById('risk').textContent=s.risk_score; document.getElementById('crit').textContent=s.critical; document.getElementById('high').textContent=s.high; document.getElementById('total').textContent=s.total;
+  document.getElementById('intel').innerHTML='<b>Threat intel:</b> '+(s.intel||[]).map(i=>`<span style="display:inline-block;background:#111c33;border:1px solid #1e293b;border-radius:999px;padding:4px 10px;margin:4px;font-size:12px">${i.severity} · ${i.title}</span>`).join('');
+  const fr=await fetch('/api/v1/findings'); const fj=await fr.json();
+  const rows=(fj.findings||[]).sort((a,b)=>({Critical:4,High:3,Medium:2,Low:1,Info:0}[b.severity]-{Critical:4,High:3,Medium:2,Low:1,Info:0}[a.severity]));
+  document.getElementById('rows').innerHTML=rows.length?rows.map(f=>`<tr><td><span class="sev ${f.severity}">${f.severity}</span></td><td><b>${f.title}</b><br><span style="color:#94a3b8">${f.triage||''} · AI: ${f.ai_source||''} · ${f.effort||''}</span></td><td>${f.target}<br><span style="color:#94a3b8">${f.url||''}</span></td><td>${f.fix||''}</td><td>${(f.last_seen||'').slice(0,19).replace('T',' ')}</td></tr>`).join(''):'<tr><td colspan="5">No findings yet — run a scan.</td></tr>';
+}
+async function runScan(){
+  const key=document.getElementById('key').value; document.getElementById('status').textContent='Scanning… (safe checks only)';
+  const r=await fetch('/api/v1/scan?key='+encodeURIComponent(key),{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+  const j=await r.json(); document.getElementById('status').textContent=r.ok?`Scan done: ${j.scan.total_findings} findings, ${j.scan.critical} critical`:`Scan failed: ${j.error||r.status}`;
+  load();
+}
+load();
+</script></body></html>

@@ -1,0 +1,14 @@
+{
+  "name": "sentinel-3.0-phase1",
+  "version": "1.0.0",
+  "description": "Sentinel 3.0 Phase 1 \u2014 Out-of-band scanner + AI triage + dashboard. Separate service, does not touch Lite proxy path.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "scan": "node lib/scan-cli.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}
